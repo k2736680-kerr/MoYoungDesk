@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/login.dart';
+import 'package:flutter_hbb/common/widgets/moyoung_brand.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
@@ -130,12 +131,7 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
               controller: tabController,
               tail: Offstage(
                 offstage: bind.isIncomingOnly() || bind.isDisableSettings(),
-                child: ActionIcon(
-                  message: 'Settings',
-                  icon: IconFont.menu,
-                  onTap: DesktopTabPage.onAddSetting,
-                  isClose: false,
-                ),
+                child: _SettingsGearButton(onTap: DesktopTabPage.onAddSetting),
               ),
             )));
     return isMacOS || kUseCompatibleUiMode
@@ -147,5 +143,73 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
               child: tabWidget,
             ),
           );
+  }
+}
+
+/// Large brand-colored settings control for the main window chrome.
+class _SettingsGearButton extends StatefulWidget {
+  final VoidCallback onTap;
+  const _SettingsGearButton({required this.onTap});
+
+  @override
+  State<_SettingsGearButton> createState() => _SettingsGearButtonState();
+}
+
+class _SettingsGearButtonState extends State<_SettingsGearButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = _hover
+        ? MoYoungBrand.primary.withValues(alpha: 0.22)
+        : MoYoungBrand.primary.withValues(alpha: 0.12);
+    return Tooltip(
+      message: '设置',
+      waitDuration: const Duration(milliseconds: 200),
+      child: Padding(
+        padding: const EdgeInsets.only(right: 10),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: widget.onTap,
+            onHover: (v) => setState(() => _hover = v),
+            borderRadius: BorderRadius.circular(12),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              height: 40,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: MoYoungBrand.primary,
+                  width: 1.5,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: const [
+                  Icon(
+                    Icons.settings_rounded,
+                    size: 22,
+                    color: MoYoungBrand.primaryDark,
+                  ),
+                  SizedBox(width: 6),
+                  Text(
+                    '设置',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: MoYoungBrand.primaryDark,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

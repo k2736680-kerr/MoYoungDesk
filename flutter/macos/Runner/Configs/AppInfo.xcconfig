@@ -1,13 +1,19 @@
 // Application-level settings for the Runner target.
 //
-// MO YOUNG fork identity — must differ from official RustDesk so the apps can
+// MoYoungDesk fork identity — must differ from official RustDesk so the apps can
 // coexist (separate Dock icon, TCC prompts, Preferences, IPC, LaunchAgents).
+// PRODUCT_NAME must be a single token (no spaces): macOS Screen Recording / TCC
+// prompts use it, and spaced names have been observed to fall back to a stale
+// "RustDesk" display name when the build is ad-hoc signed.
 
 // The application's name. By default this is also the title of the Flutter window.
-PRODUCT_NAME = MO YOUNG
+PRODUCT_NAME = MoYoungDesk
 
 // The application's bundle identifier (TCC / Screen Recording prompt identity)
 PRODUCT_BUNDLE_IDENTIFIER = com.moyoung.desk
+
+// Clear upstream RustDesk team so ad-hoc/dev builds are not associated with it.
+DEVELOPMENT_TEAM =
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 MoYoung. All rights reserved.

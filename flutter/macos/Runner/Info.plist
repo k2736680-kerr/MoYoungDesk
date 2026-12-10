@@ -15,7 +15,7 @@
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundleDisplayName</key>
-	<string>MO YOUNG</string>
+	<string>MoYoungDesk</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -36,7 +36,7 @@
 		</dict>
 	</array>
 	<key>NSScreenCaptureUsageDescription</key>
-	<string>MO YOUNG needs Screen Recording permission to share this Mac’s screen during remote support.</string>
+	<string>MoYoungDesk needs Screen Recording permission to share this Mac’s screen during remote support.</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSMinimumSystemVersion</key>

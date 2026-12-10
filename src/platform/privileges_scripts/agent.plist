@@ -26,11 +26,11 @@
         <true />
         <key>ProgramArguments</key>
         <array>
-            <string>/Applications/MO YOUNG.app/Contents/MacOS/MO YOUNG</string>
+            <string>/Applications/MoYoungDesk.app/Contents/MacOS/MoYoungDesk</string>
             <string>--server</string>
         </array>
         <key>WorkingDirectory</key>
-        <string>/Applications/MO YOUNG.app/Contents/MacOS/</string>
+        <string>/Applications/MoYoungDesk.app/Contents/MacOS/</string>
         <key>ProcessType</key>
         <string>Interactive</string>
     </dict>

@@ -62,16 +62,16 @@ def load_secret() -> str:
 
 def config2_path() -> Path:
     home = Path.home()
-    # Match hbb_common ORG=com.moyoung + APP_NAME="MO YOUNG"
+    # Match hbb_common ORG=com.moyoung + APP_NAME="MoYoungDesk"
     # (isolated from official RustDesk com.carriez.* / RustDesk2.toml)
     if sys.platform == "darwin":
-        return home / "Library/Preferences/com.moyoung.MO-YOUNG" / "MO YOUNG2.toml"
+        return home / "Library/Preferences/com.moyoung.MoYoungDesk" / "MoYoungDesk2.toml"
     if sys.platform.startswith("win"):
         appdata = Path(os.environ.get("APPDATA", str(home)))
-        return appdata / "MO YOUNG" / "MO YOUNG2.toml"
+        return appdata / "MoYoungDesk" / "MoYoungDesk2.toml"
     # Linux XDG
     xdg = Path(os.environ.get("XDG_CONFIG_HOME", home / ".config"))
-    return xdg / "MO YOUNG" / "MO YOUNG2.toml"
+    return xdg / "MoYoungDesk" / "MoYoungDesk2.toml"
 
 
 def write_options(cfg: dict) -> Path:

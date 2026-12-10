@@ -232,27 +232,49 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   }
 
   Widget buildPopupMenu(BuildContext context) {
-    final textColor = Theme.of(context).textTheme.titleLarge?.color;
     RxBool hover = false.obs;
-    return InkWell(
-      onTap: DesktopTabPage.onAddSetting,
-      child: Tooltip(
-        message: translate('Settings'),
+    return Tooltip(
+      message: '设置',
+      waitDuration: const Duration(milliseconds: 300),
+      child: InkWell(
+        onTap: DesktopTabPage.onAddSetting,
+        borderRadius: BorderRadius.circular(10),
+        onHover: (value) => hover.value = value,
         child: Obx(
-          () => CircleAvatar(
-            radius: 15,
-            backgroundColor: hover.value
-                ? Theme.of(context).scaffoldBackgroundColor
-                : Theme.of(context).colorScheme.background,
-            child: Icon(
-              Icons.more_vert_outlined,
-              size: 20,
-              color: hover.value ? textColor : textColor?.withOpacity(0.5),
+          () => AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: hover.value
+                  ? MoYoungBrand.primary.withValues(alpha: 0.16)
+                  : MoYoungBrand.primary.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: MoYoungBrand.primary.withValues(alpha: 0.45),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.settings_rounded,
+                  size: 18,
+                  color: MoYoungBrand.primaryDark,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  '设置',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: MoYoungBrand.primaryDark,
+                  ),
+                ),
+              ],
             ),
           ),
         ),
       ),
-      onHover: (value) => hover.value = value,
     );
   }
 

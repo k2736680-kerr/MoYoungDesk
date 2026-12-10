@@ -14,12 +14,12 @@
         <integer>1</integer>
         <key>ProgramArguments</key>
         <array>
-        <string>/Applications/MO YOUNG.app/Contents/MacOS/service</string>
+        <string>/Applications/MoYoungDesk.app/Contents/MacOS/service</string>
         </array>
         <key>RunAtLoad</key>
         <true/>
         <key>WorkingDirectory</key>
-        <string>/Applications/MO YOUNG.app/Contents/MacOS/</string>
+        <string>/Applications/MoYoungDesk.app/Contents/MacOS/</string>
         <key>StandardErrorPath</key>
         <string>/var/log/moyoung_service.err</string>
         <key>StandardOutPath</key>

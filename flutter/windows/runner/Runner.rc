@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "MoYoung" "\0"
-            VALUE "FileDescription", "MO YOUNG Remote Desktop" "\0"
+            VALUE "FileDescription", "MoYoungDesk Remote Desktop" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "moyoung" "\0"
+            VALUE "InternalName", "moyoungdesk" "\0"
             VALUE "LegalCopyright", "Copyright © 2026 Purslane Tech Pte. Ltd. All rights reserved." "\0"
-            VALUE "OriginalFilename", "moyoung.exe" "\0"
-            VALUE "ProductName", "MO YOUNG" "\0"
+            VALUE "OriginalFilename", "moyoungdesk.exe" "\0"
+            VALUE "ProductName", "MoYoungDesk" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END
