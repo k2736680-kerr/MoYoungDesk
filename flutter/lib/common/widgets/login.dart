@@ -13,6 +13,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../common.dart';
 import '../../consts.dart';
 import './dialog.dart';
+import './moyoung_brand.dart';
 import './oidc_auth_status.dart';
 
 const kOpSvgList = [
@@ -638,6 +639,7 @@ class LoginWidgetUserPass extends StatelessWidget {
   final RxString curOP;
   final Function() onLogin;
   final FocusNode? userFocusNode;
+  final VoidCallback? onRegister;
   const LoginWidgetUserPass({
     Key? key,
     this.userFocusNode,
@@ -648,6 +650,7 @@ class LoginWidgetUserPass extends StatelessWidget {
     required this.isInProgress,
     required this.curOP,
     required this.onLogin,
+    this.onRegister,
   }) : super(key: key);
 
   @override
@@ -659,7 +662,7 @@ class LoginWidgetUserPass extends StatelessWidget {
           children: [
             const SizedBox(height: 8.0),
             DialogTextField(
-                title: translate(DialogTextField.kUsernameTitle),
+                title: '用户名',
                 controller: username,
                 focusNode: userFocusNode,
                 prefixIcon: DialogTextField.kUsernameIcon,
@@ -671,18 +674,31 @@ class LoginWidgetUserPass extends StatelessWidget {
               errorText: passMsg,
             ),
             // NOT use Offstage to wrap LinearProgressIndicator
-            if (isInProgress) const LinearProgressIndicator(),
-            const SizedBox(height: 12.0),
+            if (isInProgress)
+              const LinearProgressIndicator(
+                color: MoYoungBrand.primary,
+              ),
+            const SizedBox(height: 14.0),
             FittedBox(
                 child:
                     Row(mainAxisAlignment: MainAxisAlignment.center, children: [
               Container(
-                height: 38,
-                width: 200,
+                height: 42,
+                width: 220,
                 child: Obx(() => ElevatedButton(
-                      child: Text(
-                        translate('Login'),
-                        style: TextStyle(fontSize: 16),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: MoYoungBrand.primary,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius:
+                              BorderRadius.circular(MoYoungBrand.radiusSm),
+                        ),
+                      ),
+                      child: const Text(
+                        '登录',
+                        style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w600),
                       ),
                       onPressed: curOP.value.isEmpty && !isInProgress
                           ? () {
@@ -692,6 +708,19 @@ class LoginWidgetUserPass extends StatelessWidget {
                     )),
               ),
             ])),
+            if (onRegister != null) ...[
+              const SizedBox(height: 10),
+              TextButton(
+                onPressed: isInProgress ? null : onRegister,
+                child: Text(
+                  '没有账号？注册',
+                  style: TextStyle(
+                    color: MoYoungBrand.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
           ],
         ));
   }
@@ -951,9 +980,16 @@ Future<bool?> _openLoginDialog() async {
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          translate('Login'),
-        ).marginOnly(top: MyTheme.dialogPadding),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const MoYoungLogoHeader(compact: true),
+            Text(
+              '登录魔样账号',
+              style: MoYoungBrand.titleStyle(context),
+            ).marginOnly(left: MyTheme.dialogPadding, top: 4),
+          ],
+        ),
         MouseRegion(
           onEnter: (_) => setState(() => isCloseHovered = true),
           onExit: (_) => setState(() => isCloseHovered = false),
@@ -961,8 +997,6 @@ Future<bool?> _openLoginDialog() async {
             child: Icon(
               Icons.close,
               size: 25,
-              // No need to handle the branch of null.
-              // Because we can ensure the color is not null when debug.
               color: isCloseHovered
                   ? Colors.white
                   : Theme.of(context)
@@ -978,12 +1012,12 @@ Future<bool?> _openLoginDialog() async {
         ).marginOnly(top: 10, right: 15),
       ],
     );
-    final titlePadding = EdgeInsets.fromLTRB(MyTheme.dialogPadding, 0, 0, 0);
+    final titlePadding = EdgeInsets.fromLTRB(0, 0, 0, 0);
 
     return CustomAlertDialog(
       title: title,
       titlePadding: titlePadding,
-      contentBoxConstraints: BoxConstraints(minWidth: 400),
+      contentBoxConstraints: BoxConstraints(minWidth: 420),
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
@@ -1000,6 +1034,10 @@ Future<bool?> _openLoginDialog() async {
               curOP: curOP,
               onLogin: onLogin,
               userFocusNode: userFocusNode,
+              onRegister: () async {
+                close(null);
+                await registerDialog(prefillUsername: username.text);
+              },
             ),
           thirdAuthWidget(),
         ],
@@ -1142,6 +1180,140 @@ void logOutConfirmDialog() {
       ],
       onSubmit: submit,
       onCancel: close,
+    );
+  });
+}
+
+/// MO YOUNG in-app registration (username / email / password / confirm).
+Future<bool?> registerDialog({String? prefillUsername}) async {
+  final username = TextEditingController(text: prefillUsername ?? '');
+  final email = TextEditingController();
+  final password = TextEditingController();
+  final confirm = TextEditingController();
+  String? errorText;
+  var isInProgress = false;
+
+  bool validEmail(String v) {
+    return RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(v.trim());
+  }
+
+  return gFFI.dialogManager.show<bool>((setState, close, context) {
+    Future<void> onRegister() async {
+      final u = username.text.trim();
+      final e = email.text.trim();
+      final p = password.text;
+      final c = confirm.text;
+      if (u.length < 3) {
+        setState(() => errorText = '用户名至少 3 个字符');
+        return;
+      }
+      if (!validEmail(e)) {
+        setState(() => errorText = '请输入有效邮箱');
+        return;
+      }
+      if (p.length < 6) {
+        setState(() => errorText = '密码至少 6 位');
+        return;
+      }
+      if (p != c) {
+        setState(() => errorText = '两次输入的密码不一致');
+        return;
+      }
+      setState(() {
+        isInProgress = true;
+        errorText = null;
+      });
+      try {
+        await gFFI.userModel
+            .register(username: u, email: e, password: p);
+        showToast('注册成功，请登录');
+        close(true);
+        await loginDialog();
+      } on RequestException catch (err) {
+        setState(() => errorText = translate(err.cause).isEmpty
+            ? err.cause
+            : translate(err.cause));
+        // Prefer server / Chinese message as-is when translate is a no-op.
+        if (errorText == err.cause || errorText == translate(err.cause)) {
+          errorText = err.cause;
+        }
+      } catch (err) {
+        setState(() => errorText = '注册失败：$err');
+      } finally {
+        setState(() => isInProgress = false);
+      }
+    }
+
+    return CustomAlertDialog(
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const MoYoungLogoHeader(compact: true),
+          Text('注册魔样账号', style: MoYoungBrand.titleStyle(context))
+              .marginOnly(left: MyTheme.dialogPadding),
+          Text(
+            '将调用 API 服务器的注册接口（默认 /api/register）',
+            style: MoYoungBrand.labelStyle(context),
+          ).marginOnly(left: MyTheme.dialogPadding, top: 4, bottom: 8),
+        ],
+      ),
+      titlePadding: EdgeInsets.zero,
+      contentBoxConstraints: const BoxConstraints(minWidth: 420),
+      content: Column(
+        children: [
+          DialogTextField(
+            title: '用户名',
+            controller: username,
+            prefixIcon: DialogTextField.kUsernameIcon,
+          ),
+          DialogTextField(
+            title: '邮箱',
+            controller: email,
+            prefixIcon: const Icon(Icons.email_outlined),
+          ),
+          PasswordWidget(
+            controller: password,
+            autoFocus: false,
+            title: '密码',
+          ),
+          PasswordWidget(
+            controller: confirm,
+            autoFocus: false,
+            title: '确认密码',
+          ),
+          if (errorText != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                errorText!,
+                style: const TextStyle(color: MoYoungBrand.danger, fontSize: 13),
+              ).marginOnly(top: 8, bottom: 4),
+            ),
+          if (isInProgress)
+            const LinearProgressIndicator(color: MoYoungBrand.primary)
+                .marginOnly(top: 8),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 42,
+            width: 220,
+            child: ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: MoYoungBrand.primary,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(MoYoungBrand.radiusSm),
+                ),
+              ),
+              onPressed: isInProgress ? null : onRegister,
+              child: const Text('注册',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            ),
+          ),
+        ],
+      ),
+      onCancel: () => close(false),
+      onSubmit: onRegister,
     );
   });
 }

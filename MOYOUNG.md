@@ -31,9 +31,13 @@ Policy (default on; set option `force-secure-privacy=N` to disable):
 - **Linux**: No privacy impl; OS lock only.
 - **Mobile hosts**: out of scope (no privacy module).
 
-## UI redesign
+## UI redesign (`moyoung-ui` branch)
 
-Not started this turn. Brand reference: MO YOUNG paper-plane mark + wordmark (admin portal).
+- Brand tokens + logo: `flutter/lib/common/widgets/moyoung_brand.dart`, assets `moyoung_mark.*` / `moyoung_logo.png` / `moyoung_wordmark.png`
+- Home / connect restyle: `desktop_home_page.dart`, `connection_page.dart`, `connection_page_title.dart`
+- Login + in-app register (`/api/register` configurable via `register-api-path`): `login.dart`, `user_model.dart`
+- Settings Account + force-secure-privacy toggle: `desktop_setting_page.dart`
+- App display name set to `MO YOUNG` in `src/flutter_ffi.rs` when still default RustDesk
 
 ## Build prerequisites (macOS host)
 

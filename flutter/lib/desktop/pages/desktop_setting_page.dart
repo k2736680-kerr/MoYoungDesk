@@ -205,7 +205,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
           break;
         case SettingsTabKey.account:
           settingTabs.add(
-              _TabInfo(tab, 'Account', Icons.person_outline, Icons.person));
+              _TabInfo(tab, '账号', Icons.person_outline, Icons.person));
           break;
         case SettingsTabKey.printer:
           settingTabs
@@ -1291,6 +1291,7 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
               _OptionCheckBox(
                   context, 'Enable privacy mode', kOptionEnablePrivacyMode,
                   enabled: enabled, fakeValue: fakeValue),
+            _forceSecurePrivacyInfo(context),
             _OptionCheckBox(context, 'Enable remote configuration modification',
                 kOptionAllowRemoteConfigModification,
                 enabled: enabled, fakeValue: fakeValue),
@@ -1300,6 +1301,56 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
     }
 
     return tmpWrapper();
+  }
+
+  /// MO YOUNG: surface force-secure-privacy (default on) as documented toggle.
+  Widget _forceSecurePrivacyInfo(BuildContext context) {
+    final raw = bind.mainGetOptionSync(key: kOptionForceSecurePrivacy);
+    final enabled = raw != 'N';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        GestureDetector(
+          onTap: () async {
+            await bind.mainSetOption(
+                key: kOptionForceSecurePrivacy, value: enabled ? 'N' : 'Y');
+            setState(() {});
+          },
+          child: Row(
+            children: [
+              Checkbox(
+                value: enabled,
+                onChanged: (v) async {
+                  await bind.mainSetOption(
+                      key: kOptionForceSecurePrivacy,
+                      value: (v == true) ? 'Y' : 'N');
+                  setState(() {});
+                },
+              ).marginOnly(right: 5),
+              Expanded(
+                child: Text(
+                  '强制安全隐私（会话开始自动锁屏）',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ),
+            ],
+          ).marginOnly(left: _kCheckBoxLeftMargin),
+        ),
+        Padding(
+          padding: EdgeInsets.only(left: _kCheckBoxLeftMargin + 40, bottom: 8),
+          child: Text(
+            '开启后：远程桌面认证成功即进入隐私模式（Windows 优先模式 2）并锁定本机；本地 Ctrl+P 无法退出。关闭请设为 N。',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.color
+                      ?.withOpacity(0.7),
+                ),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget password(BuildContext context) {
@@ -2331,7 +2382,11 @@ class _AccountState extends State<_Account> {
     return ListView(
       controller: scrollController,
       children: [
-        _Card(title: 'Account', children: [accountAction(), useInfo()]),
+        _Card(title: '魔样账号', children: [
+          accountAction(),
+          registerAction(),
+          useInfo(),
+        ]),
       ],
     ).marginOnly(bottom: _kListViewBottomMargin);
   }
@@ -2339,13 +2394,29 @@ class _AccountState extends State<_Account> {
   Widget accountAction() {
     return Obx(() => _Button(
         gFFI.userModel.userName.value.isEmpty
-            ? 'Login'
+            ? '登录'
             : '${translate('Logout')} (${gFFI.userModel.accountLabelWithHandle})',
         () => {
               gFFI.userModel.userName.value.isEmpty
                   ? loginDialog()
                   : logOutConfirmDialog()
             }));
+  }
+
+  Widget registerAction() {
+    return Obx(() => Offstage(
+          offstage: gFFI.userModel.userName.value.isNotEmpty,
+          child: _Button(
+            '注册新账号',
+            () => registerDialog(),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.transparent,
+              foregroundColor: MyTheme.accent,
+              elevation: 0,
+              side: BorderSide(color: MyTheme.accent),
+            ),
+          ),
+        ));
   }
 
   Widget useInfo() {

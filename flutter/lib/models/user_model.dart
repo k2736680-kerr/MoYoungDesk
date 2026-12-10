@@ -8,6 +8,7 @@ import 'package:flutter_hbb/models/ab_model.dart';
 import 'package:get/get.dart';
 
 import '../common.dart';
+import '../consts.dart';
 import '../utils/http_service.dart' as http;
 import 'model.dart';
 import 'platform_model.dart';
@@ -214,6 +215,67 @@ class UserModel {
     }
 
     return getLoginResponseFromAuthBody(body);
+  }
+
+  /// MO YOUNG: register against the configured API path (default `/api/register`).
+  /// Throws [RequestException] with a Chinese-friendly message when unsupported.
+  Future<Map<String, dynamic>> register({
+    required String username,
+    required String email,
+    required String password,
+  }) async {
+    final url = await bind.mainGetApiServer();
+    if (url.trim().isEmpty) {
+      throw RequestException(0, '未配置 API 服务器，无法注册');
+    }
+    var path = bind.mainGetLocalOption(key: kOptionRegisterApiPath);
+    if (path.trim().isEmpty) {
+      path = kDefaultRegisterApiPath;
+    }
+    if (!path.startsWith('/')) path = '/$path';
+    final uri = Uri.parse('$url$path');
+    final resp = await http.post(uri,
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'username': username,
+          'name': username,
+          'email': email,
+          'password': password,
+          'id': await bind.mainGetMyId(),
+          'uuid': await bind.mainGetUuid(),
+        }));
+
+    Map<String, dynamic> body = {};
+    try {
+      final decoded = decode_http_response(resp);
+      if (decoded.trim().isNotEmpty) {
+        final parsed = jsonDecode(decoded);
+        if (parsed is Map<String, dynamic>) body = parsed;
+      }
+    } catch (_) {
+      // Non-JSON body is common when the endpoint is missing (HTML 404 page).
+    }
+
+    if (resp.statusCode == 404 || resp.statusCode == 405) {
+      throw RequestException(
+          resp.statusCode, '当前服务器不支持注册（$path），请联系管理员或在网页端开户');
+    }
+    if (resp.statusCode == 501) {
+      throw RequestException(resp.statusCode, '服务器未实现注册接口');
+    }
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      final err = (body['error'] ?? body['msg'] ?? body['message'] ?? '')
+          .toString();
+      throw RequestException(
+          resp.statusCode,
+          err.isNotEmpty
+              ? err
+              : '注册失败（HTTP ${resp.statusCode}）。若服务器未开放注册，请改用网页注册。');
+    }
+    if (body['error'] != null) {
+      throw RequestException(0, body['error'].toString());
+    }
+    return body;
   }
 
   LoginResponse getLoginResponseFromAuthBody(Map<String, dynamic> body) {

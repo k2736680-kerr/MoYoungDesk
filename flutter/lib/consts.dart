@@ -129,6 +129,11 @@ const String kOptionEnableTunnel = "enable-tunnel";
 const String kOptionEnableRemoteRestart = "enable-remote-restart";
 const String kOptionEnableBlockInput = "enable-block-input";
 const String kOptionEnablePrivacyMode = "enable-privacy-mode";
+/// MO YOUNG: auto Mode 2 + OS lock on remote auth (default on unless "N").
+const String kOptionForceSecurePrivacy = "force-secure-privacy";
+/// Configurable account registration path on the API server.
+const String kOptionRegisterApiPath = "register-api-path";
+const String kDefaultRegisterApiPath = "/api/register";
 const String kOptionEnablePermChangeInAcceptWindow =
     "enable-perm-change-in-accept-window";
 const String kOptionHideElevateButtonInAcceptWindow =

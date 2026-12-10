@@ -55,6 +55,10 @@ fn initialize(app_dir: &str, custom_client_config: &str) {
     } else {
         crate::read_custom_client(custom_client_config);
     }
+    // MO YOUNG Desk fork branding (unless a signed custom-client config already set it).
+    if config::APP_NAME.read().unwrap().as_str() == "RustDesk" {
+        *config::APP_NAME.write().unwrap() = "MO YOUNG".to_owned();
+    }
     #[cfg(target_os = "android")]
     {
         // flexi_logger can't work when android_logger initialized.
