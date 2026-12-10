@@ -1,4 +1,5 @@
 use crate::ui_interface::get_option;
+use base::config::keys;
 #[cfg(windows)]
 use crate::{
     display_service,
@@ -101,22 +102,56 @@ pub trait PrivacyMode: Sync + Send {
     }
 }
 
+/// MO YOUNG: force-secure-privacy is on unless explicitly set to "N".
+#[inline]
+pub fn is_force_secure_privacy_enabled() -> bool {
+    use hbb_common::config::{option2bool, Config};
+    option2bool(
+        keys::OPTION_FORCE_SECURE_PRIVACY,
+        &Config::get_option(keys::OPTION_FORCE_SECURE_PRIVACY),
+    )
+}
+
+/// Preferred impl for auto secure privacy.
+/// Windows: Mode 2 only (Mode 1 overlay is reject for ToDesk-like lock). Empty = lock-only.
+/// macOS: single gamma privacy impl. Other: empty.
+pub fn preferred_secure_privacy_impl() -> String {
+    #[cfg(windows)]
+    {
+        if is_installed()
+            && crate::platform::windows::is_self_service_running()
+            && get_supported_privacy_mode_impl()
+                .iter()
+                .any(|(k, _)| *k == PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY)
+        {
+            return PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY.to_owned();
+        }
+        return String::new();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return macos::PRIVACY_MODE_IMPL.to_owned();
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        String::new()
+    }
+}
+
 lazy_static::lazy_static! {
     pub static ref DEFAULT_PRIVACY_MODE_IMPL: String = {
         #[cfg(windows)]
         {
-            if win_exclude_from_capture::is_supported() {
+            // MO YOUNG fork: prefer Mode 2 (virtual display) when the host is
+            // installed + service is running — physical blackout, not Mode 1 overlay.
+            if is_installed() && crate::platform::windows::is_self_service_running() {
+                PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY
+            } else if win_exclude_from_capture::is_supported() {
                 PRIVACY_MODE_IMPL_WIN_EXCLUDE_FROM_CAPTURE
+            } else if display_service::is_privacy_mode_mag_supported() {
+                PRIVACY_MODE_IMPL_WIN_MAG
             } else {
-                if display_service::is_privacy_mode_mag_supported() {
-                    PRIVACY_MODE_IMPL_WIN_MAG
-                } else {
-                    if is_installed() {
-                        PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY
-                    } else {
-                        ""
-                    }
-                }
+                ""
             }.to_owned()
         }
         #[cfg(not(windows))]

@@ -211,7 +211,13 @@ pub extern "system" fn privacy_mode_hook_keyboard(
 
             match w_param2 {
                 WM_KEYDOWN => {
-                    // Disable all keys other than P and Ctrl.
+                    // MO YOUNG / force-secure-privacy: no local Ctrl+P escape.
+                    // Remote (enigo) input is already allowed via ENIGO_INPUT_EXTRA_VALUE.
+                    if super::is_force_secure_privacy_enabled() {
+                        return 1;
+                    }
+
+                    // Upstream behavior: disable all keys other than P and Ctrl.
                     if ![80, 162, 163].contains(&(*ks).vkCode) {
                         return 1;
                     }

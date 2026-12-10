@@ -416,6 +416,9 @@ pub struct Connection<'a> {
         String,
         hbb_common::tokio::sync::oneshot::Receiver<ResultType<Option<u32>>>,
     )>,
+    /// MO YOUNG: once force-secure-privacy has entered privacy (or locked), stop retrying.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    force_secure_privacy_done: bool,
     control_permissions: Option<ControlPermissions>,
     last_test_delay: Option<Instant>,
     network_delay: u32,
@@ -656,6 +659,8 @@ impl Connection<'_> {
             privacy_mode: Self::permission(keys::OPTION_ENABLE_PRIVACY_MODE, &control_permissions),
             #[cfg(windows)]
             privacy_preparation: None,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            force_secure_privacy_done: false,
             control_permissions,
             last_test_delay: None,
             network_delay: 0,
@@ -1258,6 +1263,8 @@ impl Connection<'_> {
                         let impl_key = impl_key.clone();
                         conn.turn_on_privacy(impl_key).await;
                     }
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    conn.maybe_apply_force_secure_privacy().await;
                     raii::AuthedConnID::check_wake_lock_on_setting_changed();
                     if let Some((instant, minute)) = conn.auto_disconnect_timer.as_ref() {
                         if instant.elapsed().as_secs() > minute * 60 {
@@ -2320,6 +2327,11 @@ impl Connection<'_> {
         msg_out.set_login_response(res);
         self.send(msg_out).await;
         self.update_scoped_login_options().await;
+        // MO YOUNG: ToDesk-like auto privacy/lock as soon as remote desktop is authed.
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if sub_service {
+            self.maybe_apply_force_secure_privacy().await;
+        }
         if let Some((dir, show_hidden)) = self.file_transfer.clone() {
             self.keyboard = false;
             let is_existing_dir = !dir.is_empty() && std::path::Path::new(&dir).is_dir();
@@ -4993,6 +5005,95 @@ impl Connection<'_> {
         } else {
             self.turn_off_privacy(t.impl_key).await;
         }
+    }
+
+    /// MO YOUNG: after remote auth, enter Mode 2 (or platform privacy) then OS-lock.
+    /// Idempotent; Windows Mode 2 prep may span ticks via `privacy_preparation`.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    async fn maybe_apply_force_secure_privacy(&mut self) {
+        if self.force_secure_privacy_done {
+            return;
+        }
+        if !privacy_mode::is_force_secure_privacy_enabled() {
+            self.force_secure_privacy_done = true;
+            return;
+        }
+        if !self.is_authed_remote_conn() {
+            return;
+        }
+
+        // No privacy impl (e.g. Linux): still lock so the local console needs a password.
+        if !privacy_mode::is_privacy_mode_supported() || !self.privacy_mode {
+            log::info!(
+                "#{} force-secure-privacy: locking without privacy mode (supported={}, permission={})",
+                self.inner.id(),
+                privacy_mode::is_privacy_mode_supported(),
+                self.privacy_mode
+            );
+            self.apply_force_secure_os_lock().await;
+            self.force_secure_privacy_done = true;
+            return;
+        }
+
+        let impl_key = privacy_mode::preferred_secure_privacy_impl();
+        if impl_key.is_empty() {
+            log::warn!(
+                "#{} force-secure-privacy: no privacy impl available; locking only",
+                self.inner.id()
+            );
+            self.apply_force_secure_os_lock().await;
+            self.force_secure_privacy_done = true;
+            return;
+        }
+
+        if privacy_mode::is_in_privacy_mode()
+            && privacy_mode::get_privacy_mode_conn_id() == Some(self.inner.id())
+        {
+            self.apply_force_secure_os_lock().await;
+            self.force_secure_privacy_done = true;
+            return;
+        }
+
+        log::info!(
+            "#{} force-secure-privacy: turning on privacy impl={}",
+            self.inner.id(),
+            impl_key
+        );
+        self.turn_on_privacy(impl_key).await;
+
+        // Mode 2 prep may still be pending; second_timer will retry.
+        #[cfg(windows)]
+        if self.privacy_preparation.is_some() {
+            return;
+        }
+
+        if privacy_mode::is_in_privacy_mode()
+            && privacy_mode::get_privacy_mode_conn_id() == Some(self.inner.id())
+        {
+            self.apply_force_secure_os_lock().await;
+            self.force_secure_privacy_done = true;
+            return;
+        }
+
+        // Privacy turn-on failed (unsupported Mode 2, portable host, etc.): still OS-lock.
+        log::warn!(
+            "#{} force-secure-privacy: privacy turn-on did not stick; locking anyway",
+            self.inner.id()
+        );
+        self.apply_force_secure_os_lock().await;
+        self.force_secure_privacy_done = true;
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    async fn apply_force_secure_os_lock(&mut self) {
+        // macOS: gamma privacy conflicts with the secure desktop; drop it before lock.
+        #[cfg(target_os = "macos")]
+        privacy_mode::macos::turn_off_before_lock(self.inner.id());
+        log::info!(
+            "#{} force-secure-privacy: locking workstation",
+            self.inner.id()
+        );
+        lock_screen().await;
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
