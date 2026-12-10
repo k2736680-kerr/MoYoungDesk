@@ -61,3 +61,8 @@ flutter/web/
 # Local git worktrees
 .worktrees/
 flutter/*.sh
+
+# Local secrets / machine-only server config (never commit)
+/local/
+*.secret
+server-config.secret

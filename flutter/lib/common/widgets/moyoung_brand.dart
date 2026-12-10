@@ -31,14 +31,14 @@ class MoYoungBrand {
       borderRadius: BorderRadius.circular(radius),
       border: Border.all(
         color: isDark
-            ? Colors.white.withOpacity(0.08)
+            ? Colors.white.withValues(alpha: 0.08)
             : stroke,
       ),
       boxShadow: isDark
           ? null
           : [
               BoxShadow(
-                color: const Color(0xFF1B2B4B).withOpacity(0.06),
+                color: const Color(0xFF1B2B4B).withValues(alpha: 0.06),
                 blurRadius: 24,
                 offset: const Offset(0, 8),
               ),
@@ -57,7 +57,7 @@ class MoYoungBrand {
         fontSize: 13,
         fontWeight: FontWeight.w500,
         color: (Theme.of(context).textTheme.bodyMedium?.color ?? muted)
-            .withOpacity(0.75),
+            .withValues(alpha: 0.75),
       );
 }
 
@@ -96,15 +96,15 @@ class MoYoungLogoHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, compact ? 12 : 20, 16, compact ? 8 : 12),
+      padding: EdgeInsets.fromLTRB(16, compact ? 8 : 16, 16, compact ? 4 : 10),
       child: Column(
         children: [
-          MoYoungMark(size: compact ? 28 : 40),
-          const SizedBox(height: 10),
+          MoYoungMark(size: compact ? 24 : 40),
+          SizedBox(height: compact ? 6 : 10),
           Text(
             MoYoungBrand.productName,
             style: TextStyle(
-              fontSize: compact ? 16 : 20,
+              fontSize: compact ? 15 : 20,
               fontWeight: FontWeight.w800,
               letterSpacing: 1.4,
               color: isDark ? Colors.white : MoYoungBrand.ink,
@@ -114,7 +114,7 @@ class MoYoungLogoHeader extends StatelessWidget {
           Text(
             MoYoungBrand.productNameZh,
             style: TextStyle(
-              fontSize: 13,
+              fontSize: compact ? 12 : 13,
               fontWeight: FontWeight.w500,
               color: MoYoungBrand.muted,
             ),

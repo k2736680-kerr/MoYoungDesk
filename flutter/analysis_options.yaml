@@ -1,5 +1,10 @@
 include: package:lints/recommended.yaml
 
+analyzer:
+  exclude:
+    # Browser-only; dart:js / allowInterop not available to VM analyzer.
+    - test/floating_mouse_hold_test.dart
+
 linter:
   rules:
     non_constant_identifier_names: false

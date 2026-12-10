@@ -27,6 +27,9 @@ pub mod win_topmost_window;
 #[cfg(target_os = "macos")]
 pub mod macos;
 
+#[cfg(test)]
+mod force_secure_tests;
+
 #[cfg(windows)]
 mod win_virtual_display;
 #[cfg(windows)]
@@ -113,18 +116,25 @@ pub fn is_force_secure_privacy_enabled() -> bool {
 }
 
 /// Preferred impl for auto secure privacy.
-/// Windows: Mode 2 only (Mode 1 overlay is reject for ToDesk-like lock). Empty = lock-only.
+/// Windows: Mode 2 first; if unavailable, Mode 1 as blackout fallback (Ctrl+P still gated).
+/// Empty = OS-lock only.
 /// macOS: single gamma privacy impl. Other: empty.
 pub fn preferred_secure_privacy_impl() -> String {
     #[cfg(windows)]
     {
+        let supported = get_supported_privacy_mode_impl();
         if is_installed()
             && crate::platform::windows::is_self_service_running()
-            && get_supported_privacy_mode_impl()
+            && supported
                 .iter()
                 .any(|(k, _)| *k == PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY)
         {
             return PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY.to_owned();
+        }
+        // Fallback blackout when IDD/Mode 2 is missing: Mode 1 overlay + forced OS lock
+        // + disabled Ctrl+P. Not as strong as Mode 2, but better than a naked desktop.
+        if let Some((k, _)) = supported.first() {
+            return (*k).to_owned();
         }
         return String::new();
     }
@@ -135,6 +145,33 @@ pub fn preferred_secure_privacy_impl() -> String {
     #[cfg(not(any(windows, target_os = "macos")))]
     {
         String::new()
+    }
+}
+
+/// On session end under force-secure-privacy: restore displays (turn privacy off) but
+/// leave the workstation locked. Callers must already be on the disconnect path.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn restore_privacy_keep_locked(conn_id: i32) {
+    if !is_force_secure_privacy_enabled() {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    macos::turn_off_before_lock(conn_id);
+    #[cfg(not(target_os = "macos"))]
+    {
+        if get_privacy_mode_conn_id() == Some(conn_id)
+            || get_privacy_mode_conn_id() == Some(INVALID_PRIVACY_MODE_CONN_ID)
+            || is_in_privacy_mode()
+        {
+            // Use this connection id first so we do not bypass ownership unless needed.
+            if let Some(Err(e)) = turn_off_privacy(conn_id, None) {
+                log::warn!(
+                    "force-secure-privacy: turn_off with conn_id failed ({}); trying INVALID",
+                    e
+                );
+                let _ = turn_off_privacy(INVALID_PRIVACY_MODE_CONN_ID, None);
+            }
+        }
     }
 }
 

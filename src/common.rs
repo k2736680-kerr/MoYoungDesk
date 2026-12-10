@@ -2537,6 +2537,94 @@ pub fn load_custom_client() {
     }
 }
 
+/// MO YOUNG: load company ID/relay/api/key from a gitignored secret file or env.
+/// Format matches Flutter `ServerConfig.decode` (JSON or reversed-base64 JSON).
+/// Values land in `DEFAULT_SETTINGS` only — never logged. Prefer packaging
+/// `server-config.secret` next to the binary / in macOS Resources for installers.
+pub fn load_moyoung_server_config_defaults() {
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(v) = std::env::var("MOYOUNG_SERVER_CONFIG_FILE") {
+        if !v.is_empty() {
+            candidates.push(v.into());
+        }
+    }
+    candidates.push(std::path::PathBuf::from("local/server-config.secret"));
+    candidates.push(std::path::PathBuf::from("server-config.secret"));
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            #[cfg(target_os = "macos")]
+            {
+                candidates.push(dir.join("../Resources/server-config.secret"));
+            }
+            candidates.push(dir.join("server-config.secret"));
+        }
+    }
+    if let Ok(msg) = std::env::var("MOYOUNG_SERVER_CONFIG") {
+        if apply_moyoung_server_config_string(msg.trim()) {
+            return;
+        }
+    }
+    for path in candidates {
+        if let Ok(data) = std::fs::read_to_string(&path) {
+            if apply_moyoung_server_config_string(data.trim()) {
+                log::info!(
+                    "MO YOUNG: loaded server defaults from {}",
+                    path.display()
+                );
+                return;
+            }
+        }
+    }
+}
+
+fn apply_moyoung_server_config_string(msg: &str) -> bool {
+    if msg.is_empty() {
+        return false;
+    }
+    let json: serde_json::Value = if let Ok(v) = serde_json::from_str(msg) {
+        v
+    } else {
+        let rev: String = msg.chars().rev().collect();
+        let Ok(bytes) = decode64(rev) else {
+            return false;
+        };
+        let Ok(v) = serde_json::from_slice(&bytes) else {
+            return false;
+        };
+        v
+    };
+    let Some(obj) = json.as_object() else {
+        return false;
+    };
+    let host = obj
+        .get("host")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let relay = obj
+        .get("relay")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let api = obj.get("api").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let key = obj.get("key").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if host.is_empty() {
+        return false;
+    }
+    let mut defaults = config::DEFAULT_SETTINGS.write().unwrap();
+    defaults.insert("custom-rendezvous-server".to_owned(), host.to_owned());
+    if !relay.is_empty() {
+        defaults.insert("relay-server".to_owned(), relay.to_owned());
+    }
+    if !api.is_empty() {
+        defaults.insert("api-server".to_owned(), api.to_owned());
+    }
+    if !key.is_empty() {
+        defaults.insert("key".to_owned(), key.to_owned());
+    }
+    true
+}
+
 fn read_custom_client_advanced_settings(
     settings: serde_json::Value,
     map_display_settings: &HashMap<String, &&str>,

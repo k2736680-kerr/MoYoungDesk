@@ -56,9 +56,15 @@ fn initialize(app_dir: &str, custom_client_config: &str) {
         crate::read_custom_client(custom_client_config);
     }
     // MO YOUNG Desk fork branding (unless a signed custom-client config already set it).
+    // Prefer keeping APP_NAME = "MO YOUNG" so config/IPC stay isolated from official RustDesk.
     if config::APP_NAME.read().unwrap().as_str() == "RustDesk" {
         *config::APP_NAME.write().unwrap() = "MO YOUNG".to_owned();
     }
+    if config::ORG.read().unwrap().as_str() == "com.carriez" {
+        *config::ORG.write().unwrap() = "com.moyoung".to_owned();
+    }
+    // Company ID/relay/api/key from gitignored secret / Resources / env (no key logging).
+    crate::load_moyoung_server_config_defaults();
     #[cfg(target_os = "android")]
     {
         // flexi_logger can't work when android_logger initialized.

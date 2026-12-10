@@ -5660,14 +5660,25 @@ impl Connection<'_> {
         // But it's not necessary now and we have to consider two audio services(client, server).
         crate::audio_service::set_voice_call_input_device(None, true);
         log::info!("#{} Connection closed: {}", self.inner.id(), reason);
-        if lock
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let force_secure = privacy_mode::is_force_secure_privacy_enabled()
+            && self.is_authed_remote_conn()
+            && !raii::AuthedConnID::session_reconnected(self.inner.id(), &self.session_key());
+        // MO YOUNG: under force-secure-privacy, always restore displays then leave OS locked.
+        // Never unlock; never leave Mode 2 physical displays permanently disabled.
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if force_secure {
+            privacy_mode::restore_privacy_keep_locked(self.inner.id());
+            if self.keyboard {
+                lock_screen().await;
+            }
+        } else if lock
             && self.lock_after_session_end
             && self.keyboard
             && !raii::AuthedConnID::session_reconnected(self.inner.id(), &self.session_key())
         {
             #[cfg(target_os = "macos")]
             privacy_mode::macos::turn_off_before_lock(self.inner.id());
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             lock_screen().await;
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]

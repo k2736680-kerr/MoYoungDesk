@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/widgets/login.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
@@ -69,6 +72,35 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
   void initState() {
     super.initState();
     // HardwareKeyboard.instance.addHandler(_handleKeyEvent);
+    _maybeOpenScreenshotTargets();
+  }
+
+  /// Dev-only: `MOYOUNG_SCREENSHOT=home|account|login|register|safety`
+  /// opens the matching surface so live screenshots can be captured.
+  Future<void> _maybeOpenScreenshotTargets() async {
+    final mode = Platform.environment['MOYOUNG_SCREENSHOT']?.trim() ?? '';
+    if (mode.isEmpty || mode == 'home') return;
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    if (!mounted) return;
+    switch (mode) {
+      case 'account':
+      case 'login':
+      case 'register':
+        DesktopTabPage.onAddSetting(initialPage: SettingsTabKey.account);
+        await Future<void>.delayed(const Duration(milliseconds: 900));
+        if (!mounted) return;
+        if (mode == 'login') {
+          await loginDialog();
+        } else if (mode == 'register') {
+          await registerDialog();
+        }
+        break;
+      case 'safety':
+        DesktopTabPage.onAddSetting(initialPage: SettingsTabKey.safety);
+        break;
+      default:
+        break;
+    }
   }
 
   /*

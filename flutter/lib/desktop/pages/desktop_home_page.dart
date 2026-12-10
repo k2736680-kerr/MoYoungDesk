@@ -80,11 +80,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     final isOutgoingOnly = bind.isOutgoingOnly();
     final children = <Widget>[
       if (!isOutgoingOnly) buildPresetPasswordWarning(),
-      if (bind.isCustomClient())
-        Align(
-          alignment: Alignment.center,
-          child: loadPowered(context),
-        ),
+      // Powered-by moved to left-pane footer + About (not above the logo).
       Align(
         alignment: Alignment.center,
         child: loadLogo(),
@@ -110,6 +106,12 @@ class _DesktopHomePageState extends State<DesktopHomePage>
           }
         },
       ),
+      // Attribution lives at the end of the scrollable column (not above logo).
+      if (bind.isCustomClient())
+        Align(
+          alignment: Alignment.center,
+          child: loadPowered(context),
+        ).marginOnly(top: 8, bottom: 12),
     ];
     if (isIncomingOnly) {
       children.addAll([
@@ -144,14 +146,17 @@ class _DesktopHomePageState extends State<DesktopHomePage>
           children: [
             Column(
               children: [
-                SingleChildScrollView(
-                  controller: _leftPaneScrollController,
-                  child: Column(
-                    key: _childKey,
-                    children: children,
+                // Scrollable so branding + ID/password + permission cards
+                // never overflow at default 800x600 (macOS/Windows) or min size.
+                Expanded(
+                  child: SingleChildScrollView(
+                    controller: _leftPaneScrollController,
+                    child: Column(
+                      key: _childKey,
+                      children: children,
+                    ),
                   ),
                 ),
-                Expanded(child: Container())
               ],
             ),
             if (isOutgoingOnly)
@@ -200,7 +205,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     final model = gFFI.serverModel;
     return MoYoungSectionCard(
       title: '设备 ID',
-      subtitle: '双击复制 · Your Desktop ID',
+      subtitle: '双击复制本机 ID',
       trailing: [buildPopupMenu(context)],
       child: GestureDetector(
         onDoubleTap: () {
@@ -545,93 +550,100 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       }
     }
 
+    // MO YOUNG: calm amber/neutral warning card (not pink/orange promo gradient).
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cardBg = isDark ? const Color(0xFF3A3428) : const Color(0xFFFFF8EB);
+    final cardBorder =
+        isDark ? const Color(0xFF6B5A3A) : const Color(0xFFE8D4A8);
+    final titleColor =
+        isDark ? const Color(0xFFF0D9A0) : const Color(0xFF8A5A12);
+    final bodyColor =
+        isDark ? const Color(0xFFE8E0D0) : const Color(0xFF5C4A32);
+    final accent = MoYoungBrand.primary;
+
     return Stack(
       children: [
         Container(
           margin: EdgeInsets.fromLTRB(
-              0, marginTop, 0, bind.isIncomingOnly() ? marginTop : 0),
-          child: Container(
-              decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                begin: Alignment.centerLeft,
-                end: Alignment.centerRight,
-                colors: [
-                  Color.fromARGB(255, 226, 66, 188),
-                  Color.fromARGB(255, 244, 114, 124),
-                ],
-              )),
-              padding: EdgeInsets.all(20),
-              child: Column(
-                  mainAxisAlignment: MainAxisAlignment.start,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: (title.isNotEmpty
-                          ? <Widget>[
-                              Center(
-                                  child: Text(
-                                translate(title),
-                                style: TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 15),
-                              ).marginOnly(bottom: 6)),
-                            ]
-                          : <Widget>[]) +
-                      <Widget>[
-                        if (content.isNotEmpty)
-                          Text(
-                            translate(content),
+              12, marginTop.clamp(8, 20), 12, bind.isIncomingOnly() ? 12 : 8),
+          decoration: BoxDecoration(
+            color: cardBg,
+            borderRadius: BorderRadius.circular(MoYoungBrand.radiusSm),
+            border: Border.all(color: cardBorder),
+          ),
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: (title.isNotEmpty
+                    ? <Widget>[
+                        Text(
+                          translate(title),
+                          style: TextStyle(
+                            color: titleColor,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
+                        ).marginOnly(bottom: 6),
+                      ]
+                    : <Widget>[]) +
+                <Widget>[
+                  if (content.isNotEmpty)
+                    Text(
+                      translate(content),
+                      style: TextStyle(
+                        height: 1.45,
+                        color: bodyColor,
+                        fontWeight: FontWeight.normal,
+                        fontSize: 12,
+                      ),
+                    ).marginOnly(bottom: btnText.isNotEmpty ? 12 : 0)
+                ] +
+                (btnText.isNotEmpty
+                    ? <Widget>[
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: FixedWidthButton(
+                            width: 120,
+                            padding: 6,
+                            isOutline: true,
+                            text: translate(btnText),
+                            textColor: accent,
+                            borderColor: accent,
+                            textSize: 14,
+                            radius: 8,
+                            onTap: onPressed,
+                          ),
+                        )
+                      ]
+                    : <Widget>[]) +
+                (help != null
+                    ? <Widget>[
+                        InkWell(
+                          onTap: () async =>
+                              await launchUrl(Uri.parse(link!)),
+                          child: Text(
+                            translate(help),
                             style: TextStyle(
-                                height: 1.5,
-                                color: Colors.white,
-                                fontWeight: FontWeight.normal,
-                                fontSize: 13),
-                          ).marginOnly(bottom: 20)
-                      ] +
-                      (btnText.isNotEmpty
-                          ? <Widget>[
-                              Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    FixedWidthButton(
-                                      width: 150,
-                                      padding: 8,
-                                      isOutline: true,
-                                      text: translate(btnText),
-                                      textColor: Colors.white,
-                                      borderColor: Colors.white,
-                                      textSize: 20,
-                                      radius: 10,
-                                      onTap: onPressed,
-                                    )
-                                  ])
-                            ]
-                          : <Widget>[]) +
-                      (help != null
-                          ? <Widget>[
-                              Center(
-                                  child: InkWell(
-                                      onTap: () async =>
-                                          await launchUrl(Uri.parse(link!)),
-                                      child: Text(
-                                        translate(help),
-                                        style: TextStyle(
-                                            decoration:
-                                                TextDecoration.underline,
-                                            color: Colors.white,
-                                            fontSize: 12),
-                                      )).marginOnly(top: 6)),
-                            ]
-                          : <Widget>[]))),
+                              decoration: TextDecoration.underline,
+                              color: accent,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ).marginOnly(top: 8),
+                      ]
+                    : <Widget>[]),
+          ),
         ),
         if (closeButton != null && closeButton == true)
           Positioned(
-            top: 18,
-            right: 0,
+            top: 10,
+            right: 4,
             child: IconButton(
               icon: Icon(
                 Icons.close,
-                color: Colors.white,
-                size: 20,
+                color: bodyColor,
+                size: 18,
               ),
               onPressed: closeCard,
             ),

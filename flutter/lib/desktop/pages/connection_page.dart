@@ -36,6 +36,7 @@ class OnlineStatusWidget extends StatefulWidget {
 class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
   final _svcStopped = Get.find<RxBool>(tag: 'stop-service');
   final _svcIsUsingPublicServer = true.obs;
+  final _idServerConfigured = false.obs;
   Timer? _updateTimer;
 
   double get em => 14.0;
@@ -161,16 +162,20 @@ class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
 
   _buildConnStatusMsg() {
     widget.onSvcStatusChanged?.call();
-    return Text(
-      _svcStopped.value
-          ? translate("Service is not running")
-          : stateGlobal.svcStatus.value == SvcStatus.connecting
-              ? translate("connecting_status")
-              : stateGlobal.svcStatus.value == SvcStatus.notReady
-                  ? translate("not_ready_status")
-                  : translate('Ready'),
-      style: TextStyle(fontSize: em),
-    );
+    String msg;
+    if (_svcStopped.value) {
+      msg = translate("Service is not running");
+    } else if (stateGlobal.svcStatus.value == SvcStatus.connecting) {
+      msg = translate("connecting_status");
+    } else if (stateGlobal.svcStatus.value == SvcStatus.notReady) {
+      // Clearer than generic "check network": usually missing company ID server.
+      msg = _idServerConfigured.value
+          ? '无法连接 ID 服务器，请检查网络与「设置 → 网络」配置'
+          : '未配置 ID 服务器 — 请在「设置 → 网络」填写服务器地址与 Key';
+    } else {
+      msg = translate('Ready');
+    }
+    return Text(msg, style: TextStyle(fontSize: em));
   }
 
   updateStatus() async {
@@ -187,6 +192,9 @@ class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
       stateGlobal.svcStatus.value = SvcStatus.notReady;
     }
     _svcIsUsingPublicServer.value = await bind.mainIsUsingPublicServer();
+    final idServer =
+        bind.mainGetOptionSync(key: 'custom-rendezvous-server').trim();
+    _idServerConfigured.value = idServer.isNotEmpty;
     try {
       stateGlobal.videoConnCount.value = status['video_conn_count'] as int;
     } catch (_) {}
@@ -496,6 +504,7 @@ class _ConnectionPageState extends State<ConnectionPage>
                               contentPadding: const EdgeInsets.symmetric(
                                   horizontal: 15, vertical: 13)),
                           controller: fieldTextEditingController,
+                          selectAllOnFocus: isDesktop ? false : null,
                           inputFormatters: [IDTextInputFormatter()],
                           onChanged: (v) {
                             _idController.id = v;
