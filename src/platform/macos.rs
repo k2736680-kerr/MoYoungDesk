@@ -247,15 +247,21 @@ pub fn install_service() -> bool {
 // No need to merge the existing dup code, because the code in these two functions are too critical.
 // New code should be written in a common function.
 pub fn is_installed_daemon(prompt: bool) -> bool {
-    let daemon = format!("{}_service.plist", crate::get_full_name());
-    let agent = format!("{}_server.plist", crate::get_full_name());
-    let agent_plist_file = format!("/Library/LaunchAgents/{}", agent);
+    let (daemon_plist_file, agent_plist_file, _, _) = launchd_plist_paths();
     if !prompt {
         // in macos 13, there is new way to check if they are running or enabled, https://developer.apple.com/documentation/servicemanagement/updating-helper-executables-from-earlier-versions-of-macos#Respond-to-changes-in-System-Settings
-        if !std::path::Path::new(&format!("/Library/LaunchDaemons/{}", daemon)).exists() {
+        // Also require the privileged helper binary that the daemon launches.
+        let service_bin = format!(
+            "/Applications/{}.app/Contents/MacOS/service",
+            crate::get_app_name()
+        );
+        if !std::path::Path::new(&daemon_plist_file).exists() {
             return false;
         }
         if !std::path::Path::new(&agent_plist_file).exists() {
+            return false;
+        }
+        if !std::path::Path::new(&service_bin).exists() {
             return false;
         }
         return true;
@@ -282,6 +288,7 @@ pub fn is_installed_daemon(prompt: bool) -> bool {
         return false;
     };
 
+    let (_, agent_plist_file, _, agent_label) = launchd_plist_paths();
     std::thread::spawn(move || {
         match std::process::Command::new("osascript")
             .arg("-e")
@@ -298,11 +305,19 @@ pub fn is_installed_daemon(prompt: bool) -> bool {
                 let installed = std::path::Path::new(&agent_plist_file).exists();
                 log::info!("Agent file {} installed: {}", agent_plist_file, installed);
                 if installed {
-                    log::info!("launch server");
-                    std::process::Command::new("launchctl")
+                    log::info!("launch server {}", agent_label);
+                    // Prefer bootstrap into the user GUI domain (macOS 13+).
+                    let uid = unsafe { hbb_common::libc::getuid() };
+                    let _ = std::process::Command::new("launchctl")
+                        .args(&[
+                            "bootstrap",
+                            &format!("gui/{}", uid),
+                            &agent_plist_file,
+                        ])
+                        .status();
+                    let _ = std::process::Command::new("launchctl")
                         .args(&["load", "-w", &agent_plist_file])
-                        .status()
-                        .ok();
+                        .status();
                 }
             }
         }
@@ -390,16 +405,42 @@ fn update_daemon_agent(agent_plist_file: String, update_source: UpdateSource) ->
 
 fn correct_app_name(s: &str) -> String {
     let mut s = s.to_owned();
-    // Prefer live bundle id; keep both upstream and MO YOUNG template ids replaceable.
-    if let Some(bundleid) = get_bundle_id() {
-        s = s.replace("com.carriez.rustdesk", &bundleid);
-        s = s.replace("com.moyoung.desk", &bundleid);
-    }
-    // Avoid turning "MO YOUNG" into broken launchd labels: only replace path/exe tokens.
-    s = s.replace("/Applications/RustDesk.app", &format!("/Applications/{}.app", crate::get_app_name()));
-    s = s.replace("/Contents/MacOS/RustDesk", &format!("/Contents/MacOS/{}", crate::get_app_name()));
-    s = s.replace("RustDesk", &crate::get_app_name());
+    let app = crate::get_app_name();
+    let bundleid = get_bundle_id().unwrap_or_else(|| "com.moyoung.desk".to_owned());
+    // Prefer live bundle id. Templates use com.moyoung.desk / MoYoungDesk.
+    // Also rewrite leftover upstream and mistaken com.carriez.<AppName> paths.
+    s = s.replace("com.carriez.rustdesk", &bundleid);
+    // Upstream templates + mistaken installs used com.carriez.<Name>_*.
+    s = s.replace("com.carriez.RustDesk", &bundleid);
+    s = s.replace(&format!("com.carriez.{}", app), &bundleid);
+    s = s.replace("com.moyoung.desk", &bundleid);
+    s = s.replace(
+        "/Applications/RustDesk.app",
+        &format!("/Applications/{}.app", app),
+    );
+    s = s.replace(
+        "/Contents/MacOS/RustDesk",
+        &format!("/Contents/MacOS/{}", app),
+    );
+    s = s.replace("RustDesk", &app);
+    s = s.replace("MoYoungDesk", &app);
     s
+}
+
+/// LaunchDaemon / LaunchAgent file paths and labels for this build.
+/// Always keyed by CFBundleIdentifier (e.g. com.moyoung.desk), never by
+/// `com.carriez.<APP_NAME>` — that mismatch made "Install service" keep showing
+/// even after plists were written.
+fn launchd_plist_paths() -> (String, String, String, String) {
+    let bundle = get_bundle_id().unwrap_or_else(|| "com.moyoung.desk".to_owned());
+    let daemon_label = format!("{}_service", bundle);
+    let agent_label = format!("{}_server", bundle);
+    (
+        format!("/Library/LaunchDaemons/{}.plist", daemon_label),
+        format!("/Library/LaunchAgents/{}.plist", agent_label),
+        daemon_label,
+        agent_label,
+    )
 }
 
 fn write_plist_atomically(path: &str, body: &str) -> ResultType<()> {
@@ -425,14 +466,7 @@ fn write_plist_atomically(path: &str, body: &str) -> ResultType<()> {
 }
 
 pub fn write_plists() -> ResultType<()> {
-    let daemon_plist_path = format!(
-        "/Library/LaunchDaemons/com.carriez.{}_service.plist",
-        crate::get_app_name()
-    );
-    let agent_plist_path = format!(
-        "/Library/LaunchAgents/com.carriez.{}_server.plist",
-        crate::get_app_name()
-    );
+    let (daemon_plist_path, agent_plist_path, _, _) = launchd_plist_paths();
     let Some(daemon_plist) = PRIVILEGES_SCRIPTS_DIR.get_file("daemon.plist") else {
         bail!("daemon.plist not found in embedded resources");
     };
@@ -474,8 +508,7 @@ pub fn uninstall_service(show_new_window: bool, sync: bool) -> bool {
                 log::error!("run osascript failed: {}", e);
             }
             _ => {
-                let agent = format!("{}_server.plist", crate::get_full_name());
-                let agent_plist_file = format!("/Library/LaunchAgents/{}", agent);
+                let (_, agent_plist_file, _, agent_label) = launchd_plist_paths();
                 let uninstalled = !std::path::Path::new(&agent_plist_file).exists();
                 log::info!(
                     "Agent file {} uninstalled: {}",
@@ -490,7 +523,7 @@ pub fn uninstall_service(show_new_window: bool, sync: bool) -> bool {
                     }
                     crate::ipc::set_option("stop-service", "Y");
                     std::process::Command::new("launchctl")
-                        .args(&["remove", &format!("{}_server", crate::get_full_name())])
+                        .args(&["remove", &agent_label])
                         .status()
                         .ok();
                     if show_new_window {
@@ -1006,8 +1039,7 @@ fn update_me_from_source(update_source: UpdateSource) -> ResultType<()> {
 
     // Include launchd jobs in the transaction only while the installed service is enabled.
     if is_installed_daemon && !is_service_stopped {
-        let agent = format!("{}_server.plist", crate::get_full_name());
-        let agent_plist_file = format!("/Library/LaunchAgents/{}", agent);
+        let (_, agent_plist_file, _, _) = launchd_plist_paths();
         update_daemon_agent(agent_plist_file, update_source)?;
     } else {
         let (update_source_path, expected_sha256) = update_source.into_script_args();
@@ -1256,8 +1288,7 @@ pub fn update_from_dmg_as_root(dmg_path: &str, expected_version: &str) -> Result
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&tmp_dir, std::fs::Permissions::from_mode(0o700))?;
     }
-    let agent_plist = format!("/Library/LaunchAgents/com.carriez.{}_server.plist", app_name);
-    let daemon_plist = format!("/Library/LaunchDaemons/com.carriez.{}_service.plist", app_name);
+    let (daemon_plist, agent_plist, _, _) = launchd_plist_paths();
 
     log::info!("[root-update] Starting silent root update from {}", dmg_path);
     // Check sessions before extracting to avoid unnecessary work
@@ -1389,8 +1420,7 @@ pub fn update_from_dmg_as_root(dmg_path: &str, expected_version: &str) -> Result
     // Write a shell script that runs detached after this function returns.
     // We cannot directly replace /Applications/RustDesk.app while it is running,
     // so we spawn a script that waits, kills processes, copies, and restarts.
-    let daemon_label = format!("com.carriez.{}_service", app_name);
-    let agent_label = format!("com.carriez.{}_server", app_name);
+    let (_, _, daemon_label, agent_label) = launchd_plist_paths();
     let script_path = format!("{}/rustdesk_update.sh", tmp_dir);
     let script = format!(
         r#"#!/bin/sh
