@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 
 import '../../common.dart';
 import '../../common/widgets/dialog.dart';
+import '../../common/widgets/moyoung_brand.dart';
 import '../../consts.dart';
 import '../../models/platform_model.dart';
 import '../../models/server_model.dart';
@@ -497,7 +498,7 @@ class ServerInfo extends StatelessWidget {
         return Row(children: [
           const Icon(Icons.check, color: colorPositive, size: iconSize)
               .marginOnly(right: iconMarginRight),
-          Expanded(child: Text(translate('Ready')))
+          Expanded(child: Text('就绪'))
         ]);
       }
     }
@@ -505,7 +506,7 @@ class ServerInfo extends StatelessWidget {
     final showOneTime = serverModel.approveMode != 'click' &&
         serverModel.verificationMethod != kUsePermanentPassword;
     return PaddingCard(
-        title: translate('Your Device'),
+        title: '你的设备',
         child: Column(
           // ID
           children: [
@@ -514,14 +515,17 @@ class ServerInfo extends StatelessWidget {
                       color: Colors.grey, size: iconSize)
                   .marginOnly(right: iconMarginRight),
               Text(
-                translate('ID'),
+                '设备 ID',
                 style: textStyleHeading,
               )
             ]),
             Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
               Text(
                 model.serverId.value.text,
-                style: textStyleValue,
+                style: textStyleValue.copyWith(
+                  color: MoYoungBrand.primary,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               IconButton(
                   visualDensity: VisualDensity.compact,
@@ -535,7 +539,7 @@ class ServerInfo extends StatelessWidget {
               const Icon(Icons.lock_outline, color: Colors.grey, size: iconSize)
                   .marginOnly(right: iconMarginRight),
               Text(
-                translate('One-time Password'),
+                '一次性密码',
                 style: textStyleHeading,
               )
             ]),
