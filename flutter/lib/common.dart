@@ -168,31 +168,31 @@ class ColorThemeExtension extends ThemeExtension<ColorThemeExtension> {
   final Color? divider;
 
   static final light = ColorThemeExtension(
-    border: Color(0xFFCCCCCC),
-    border2: Color(0xFFBBBBBB),
+    border: Color(0xFFE2E8F3),
+    border2: Color(0xFFCBD6E6),
     border3: Colors.black26,
-    highlight: Color(0xFFE5E5E5),
-    drag_indicator: Colors.grey[800],
+    highlight: Color(0xFFEDF2FB),
+    drag_indicator: Color(0xFF94A3BA),
     shadow: Colors.black,
-    errorBannerBg: Color(0xFFFDEEEB),
-    me: Colors.green,
-    toastBg: Colors.black.withOpacity(0.6),
+    errorBannerBg: Color(0xFFFDECEE),
+    me: Color(0xFF12A87A),
+    toastBg: Color(0xE616203A),
     toastText: Colors.white,
-    divider: Colors.black38,
+    divider: Color(0xFFDCE3EF),
   );
 
   static final dark = ColorThemeExtension(
-    border: Color(0xFF555555),
-    border2: Color(0xFFE5E5E5),
+    border: Color(0xFF1E2839),
+    border2: Color(0xFF2A3550),
     border3: Colors.white24,
-    highlight: Color(0xFF3F3F3F),
-    drag_indicator: Colors.grey,
-    shadow: Colors.grey,
-    errorBannerBg: Color(0xFF470F2D),
-    me: Colors.greenAccent,
-    toastBg: Colors.white.withOpacity(0.6),
-    toastText: Colors.black,
-    divider: Colors.white38,
+    highlight: Color(0xFF1A2434),
+    drag_indicator: Color(0xFF8194AC),
+    shadow: Colors.black,
+    errorBannerBg: Color(0xFF3A1420),
+    me: Color(0xFF2FC79A),
+    toastBg: Color(0xE6EAF1FB),
+    toastText: Color(0xFF0A1020),
+    divider: Color(0xFF243044),
   );
 
   @override

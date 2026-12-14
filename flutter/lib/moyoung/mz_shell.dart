@@ -1,0 +1,231 @@
+import 'package:flutter/material.dart';
+import 'package:get/get.dart';
+
+import 'mz_auth.dart';
+import 'mz_home_view.dart';
+import 'mz_login_page.dart';
+import 'mz_settings_view.dart';
+import 'mz_theme.dart';
+import 'mz_ui.dart';
+
+enum MzTab { home, settings }
+
+/// Lets other windows (remote session toolbar, settings shortcuts) ask the
+/// main window to show a specific section.
+final ValueNotifier<MzTab> mzTabRequest = ValueNotifier<MzTab>(MzTab.home);
+
+/// Root of the redesigned main window: rail navigation + one focused section.
+class MzAppShell extends StatefulWidget {
+  const MzAppShell({super.key});
+
+  @override
+  State<MzAppShell> createState() => _MzAppShellState();
+}
+
+class _MzAppShellState extends State<MzAppShell> {
+  MzTab _tab = MzTab.home;
+
+  MzAuth get _auth => MzAuth.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    _auth.load();
+    mzTabRequest.addListener(_onTabRequest);
+  }
+
+  void _onTabRequest() {
+    if (!mounted) return;
+    setState(() => _tab = mzTabRequest.value);
+  }
+
+  @override
+  void dispose() {
+    mzTabRequest.removeListener(_onTabRequest);
+    super.dispose();
+  }
+
+  void _go(MzTab tab) {
+    if (_tab != tab) setState(() => _tab = tab);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Obx(() {
+      if (!_auth.ready.value) return _Splash();
+      if (!_auth.signedIn.value) {
+        return MzLoginPage(onDone: () => setState(() {}));
+      }
+      return _shell(context);
+    });
+  }
+
+  Widget _shell(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        MzRail(
+          tab: _tab,
+          account: _auth.account.value,
+          onSelect: _go,
+          onSignOut: () => _auth.signOut().then((_) {
+            if (mounted) setState(() => _tab = MzTab.home);
+          }),
+        ),
+        Expanded(
+          child: ColoredBox(
+            color: MzPalette.of(context).canvas,
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 180),
+              switchInCurve: Curves.easeOut,
+              switchOutCurve: Curves.easeIn,
+              child: _tab == MzTab.home
+                  ? MzHomeView(
+                      key: const ValueKey('mz-home'),
+                      onOpenSettings: () => _go(MzTab.settings),
+                    )
+                  : MzSettingsView(
+                      key: const ValueKey('mz-settings'),
+                      onSignedOut: () => setState(() => _tab = MzTab.home),
+                    ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Left rail: brand mark, section switcher, account + sign out.
+class MzRail extends StatelessWidget {
+  final MzTab tab;
+  final String account;
+  final ValueChanged<MzTab> onSelect;
+  final VoidCallback onSignOut;
+
+  const MzRail({
+    super.key,
+    required this.tab,
+    required this.account,
+    required this.onSelect,
+    required this.onSignOut,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = MzPalette.of(context);
+    return Container(
+      width: MzSize.railWidth,
+      decoration: BoxDecoration(gradient: p.railGradient),
+      child: Column(
+        children: [
+          const SizedBox(height: 18),
+          const MzMark(size: 34),
+          const SizedBox(height: 26),
+          MzRailItem(
+            icon: Icons.cast_connected_rounded,
+            label: '远控',
+            selected: tab == MzTab.home,
+            onTap: () => onSelect(MzTab.home),
+          ),
+          const SizedBox(height: 16),
+          MzRailItem(
+            icon: Icons.tune_rounded,
+            label: '设置',
+            selected: tab == MzTab.settings,
+            onTap: () => onSelect(MzTab.settings),
+          ),
+          const Spacer(),
+          Tooltip(
+            message: account.isEmpty ? '本地模式' : account,
+            child: MzAvatar(name: account.isEmpty ? '魔样用户' : account, size: 32),
+          ),
+          const SizedBox(height: 14),
+          _RailIcon(
+            icon: Icons.logout_rounded,
+            tooltip: '退出登录',
+            onTap: onSignOut,
+          ),
+          const SizedBox(height: 16),
+        ],
+      ),
+    );
+  }
+}
+
+class _RailIcon extends StatefulWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  const _RailIcon({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  @override
+  State<_RailIcon> createState() => _RailIconState();
+}
+
+class _RailIconState extends State<_RailIcon> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 130),
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: _hover
+                  ? Colors.white.withValues(alpha: 0.12)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(
+              widget.icon,
+              size: 16,
+              color: Colors.white.withValues(alpha: _hover ? 0.95 : 0.55),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Splash extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final p = MzPalette.of(context);
+    return Container(
+      color: p.canvas,
+      alignment: Alignment.center,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const MzMark(size: 46),
+          const SizedBox(height: 16),
+          Text('MO YOUNG', style: MzType.h2(context).copyWith(letterSpacing: 3)),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: 110,
+            child: LinearProgressIndicator(
+              minHeight: 2.5,
+              borderRadius: BorderRadius.circular(4),
+              backgroundColor: p.surfaceSoft,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -1,0 +1,81 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../common.dart';
+import '../models/peer_model.dart';
+import '../models/platform_model.dart';
+
+/// Thin guard around the Rust bridge.
+///
+/// The bridge only exists once the native side is up. Widgets that read it
+/// during the first frames — or in a widget test — fall back to neutral values
+/// instead of throwing.
+class MzNative {
+  MzNative._();
+
+  static final TextEditingController _fallbackId =
+      TextEditingController(text: '');
+  static final TextEditingController _fallbackPass =
+      TextEditingController(text: '');
+  static final _NoListenable _noRecent = _NoListenable();
+
+  static TextEditingController get id {
+    try {
+      return gFFI.serverModel.serverId;
+    } catch (_) {
+      return _fallbackId;
+    }
+  }
+
+  static TextEditingController get password {
+    try {
+      return gFFI.serverModel.serverPasswd;
+    } catch (_) {
+      return _fallbackPass;
+    }
+  }
+
+  static Listenable get recentNotifier {
+    try {
+      return gFFI.recentPeersModel;
+    } catch (_) {
+      return _noRecent;
+    }
+  }
+
+  static List<Peer> get recentPeers {
+    try {
+      return gFFI.recentPeersModel.peers;
+    } catch (_) {
+      return const <Peer>[];
+    }
+  }
+
+  /// Preview/test helper: fills the fallback controllers when the native bridge
+  /// is unavailable, so rendered previews look like a real session.
+  static void debugSeedFallback({String id = '', String password = ''}) {
+    _fallbackId.text = id;
+    _fallbackPass.text = password;
+  }
+
+  static void fetchId() {
+    try {
+      gFFI.serverModel.fetchID();
+    } catch (_) {}
+  }
+
+  static Future<void> loadRecent() async {
+    try {
+      bind.mainLoadRecentPeers();
+    } catch (_) {}
+  }
+}
+
+class _NoListenable extends ChangeNotifier implements Listenable {
+  @override
+  void addListener(VoidCallback listener) {}
+
+  @override
+  void removeListener(VoidCallback listener) {}
+}
