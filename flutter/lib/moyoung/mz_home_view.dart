@@ -270,7 +270,7 @@ class _MzHomeViewState extends State<MzHomeView> {
               MzIconAction(
                 icon: Icons.autorenew_rounded,
                 tooltip: '刷新密码',
-                onTap: () => bind.mainUpdateTemporaryPassword(),
+                onTap: MzNative.refreshPassword,
               ),
               MzIconAction(
                 icon: Icons.copy_rounded,
@@ -302,7 +302,7 @@ class _MzHomeViewState extends State<MzHomeView> {
                 ),
                 if (_serviceStopped)
                   InkWell(
-                    onTap: () => start_service(true),
+                    onTap: MzNative.startService,
                     child: Text(
                       '启动服务',
                       style: TextStyle(

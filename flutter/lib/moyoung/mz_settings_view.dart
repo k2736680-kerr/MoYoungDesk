@@ -93,81 +93,11 @@ class _MzSettingsViewState extends State<MzSettingsView> {
   }
 
   Future<void> _changePassword() async {
-    final p0 = TextEditingController();
-    final p1 = TextEditingController();
-    String? error;
     final saved = await showDialog<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) {
-          final p = MzPalette.of(ctx);
-          return AlertDialog(
-            title: Text('设置永久密码', style: MzType.h2(ctx)),
-            content: SizedBox(
-              width: 380,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('设置后，对方可用该密码直接连接本机，无需你逐次确认。',
-                      style: MzType.small(ctx)),
-                  const SizedBox(height: 16),
-                  MzField(
-                    controller: p0,
-                    obscure: true,
-                    hint: '新密码（至少 8 位）',
-                    icon: Icons.key_rounded,
-                  ),
-                  const SizedBox(height: 10),
-                  MzField(
-                    controller: p1,
-                    obscure: true,
-                    hint: '再次输入确认',
-                    icon: Icons.key_rounded,
-                  ),
-                  if (error != null) ...[
-                    const SizedBox(height: 10),
-                    Text(error!,
-                        style: TextStyle(fontSize: 12, color: p.danger)),
-                  ],
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(false),
-                child: const Text('取消'),
-              ),
-              TextButton(
-                onPressed: () async {
-                  final a = p0.text.trim();
-                  final b = p1.text.trim();
-                  if (a.length < 8) {
-                    setLocal(() => error = '密码至少 8 位');
-                    return;
-                  }
-                  if (a != b) {
-                    setLocal(() => error = '两次输入不一致');
-                    return;
-                  }
-                  final ok = await bind.mainSetPermanentPasswordWithResult(
-                      password: a);
-                  if (!ctx.mounted) return;
-                  if (!ok) {
-                    setLocal(() => error = '保存失败，请换一个密码重试');
-                    return;
-                  }
-                  Navigator.of(ctx).pop(true);
-                },
-                child: const Text('保存'),
-              ),
-            ],
-          );
-        },
-      ),
+      barrierColor: Colors.black.withValues(alpha: 0.42),
+      builder: (_) => const _PasswordDialog(),
     );
-    p0.dispose();
-    p1.dispose();
     if (saved == true && mounted) showToast('永久密码已更新');
   }
 
@@ -273,7 +203,7 @@ class _MzSettingsViewState extends State<MzSettingsView> {
               label: '刷新',
               icon: Icons.autorenew_rounded,
               height: 34,
-              onTap: () => bind.mainUpdateTemporaryPassword(),
+              onTap: MzNative.refreshPassword,
             ),
           ),
         ],
@@ -535,6 +465,163 @@ class _MzSettingsViewState extends State<MzSettingsView> {
         ),
         if (action != null) action,
       ],
+    );
+  }
+}
+
+/// 永久密码设置弹窗。
+///
+/// 控制器归弹窗自己管理：`showDialog` 返回后还有退出动画，若由调用方立即
+/// dispose 会让仍在重建的 TextField 用到已释放的 controller。
+class _PasswordDialog extends StatefulWidget {
+  const _PasswordDialog();
+
+  @override
+  State<_PasswordDialog> createState() => _PasswordDialogState();
+}
+
+class _PasswordDialogState extends State<_PasswordDialog> {
+  final _p0 = TextEditingController();
+  final _p1 = TextEditingController();
+  String? _error;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _p0.dispose();
+    _p1.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_busy) return;
+    final a = _p0.text.trim();
+    final b = _p1.text.trim();
+    if (a.length < 8) {
+      setState(() => _error = '密码至少 8 位');
+      return;
+    }
+    if (a != b) {
+      setState(() => _error = '两次输入不一致');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    var ok = false;
+    try {
+      ok = await bind.mainSetPermanentPasswordWithResult(password: a);
+    } catch (_) {
+      ok = false;
+    }
+    if (!mounted) return;
+    if (!ok) {
+      setState(() {
+        _busy = false;
+        _error = '保存失败，请换一个密码重试';
+      });
+      return;
+    }
+    Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = MzPalette.of(context);
+    return Center(
+      child: Material(
+        color: p.surface,
+        surfaceTintColor: Colors.transparent,
+        borderRadius: BorderRadius.circular(MzSize.rLg),
+        elevation: 18,
+        shadowColor: Colors.black.withValues(alpha: 0.28),
+        child: Container(
+          width: 400,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(MzSize.rLg),
+            border: Border.all(color: p.hairline),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 22, 24, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: p.primary.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(Icons.key_rounded, size: 18, color: p.primary),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text('设置永久密码', style: MzType.h2(context)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text('设置后，对方可用该密码直接连接本机，无需你逐次确认。',
+                    style: MzType.small(context)),
+                const SizedBox(height: 18),
+                MzField(
+                  key: const ValueKey('mz-pass-new'),
+                  controller: _p0,
+                  obscure: true,
+                  autofocus: true,
+                  hint: '新密码（至少 8 位）',
+                  icon: Icons.key_rounded,
+                ),
+                const SizedBox(height: 10),
+                MzField(
+                  key: const ValueKey('mz-pass-confirm'),
+                  controller: _p1,
+                  obscure: true,
+                  hint: '再次输入确认',
+                  icon: Icons.key_rounded,
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Icon(Icons.error_outline_rounded,
+                          size: 15, color: p.danger),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(_error!,
+                            style: TextStyle(fontSize: 12, color: p.danger)),
+                      ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 20),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    MzGhostButton(
+                      label: '取消',
+                      height: 38,
+                      onTap: () => Navigator.of(context).pop(false),
+                    ),
+                    const SizedBox(width: 10),
+                    MzPrimaryButton(
+                      label: '保存',
+                      height: 38,
+                      loading: _busy,
+                      onTap: _save,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

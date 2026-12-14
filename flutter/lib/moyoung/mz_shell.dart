@@ -120,7 +120,7 @@ class MzRail extends StatelessWidget {
       child: Column(
         children: [
           const SizedBox(height: 18),
-          const MzMark(size: 34),
+          const MzMark(size: 30, onDark: true),
           const SizedBox(height: 26),
           MzRailItem(
             icon: Icons.cast_connected_rounded,
@@ -212,10 +212,10 @@ class _Splash extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const MzMark(size: 46),
-          const SizedBox(height: 16),
-          Text('MO YOUNG', style: MzType.h2(context).copyWith(letterSpacing: 3)),
-          const SizedBox(height: 10),
+          MzMark(size: 44, tile: true),
+          const SizedBox(height: 18),
+          MzWordmark(onDark: Theme.of(context).brightness == Brightness.dark),
+          const SizedBox(height: 14),
           SizedBox(
             width: 110,
             child: LinearProgressIndicator(

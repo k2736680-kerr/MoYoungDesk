@@ -2,69 +2,62 @@ import 'package:flutter/material.dart';
 
 import 'mz_theme.dart';
 
-/// The product mark: two overlapping screens linked by a signal line.
-/// Drawn in code so it stays crisp at every size and always contrasts.
+/// The official brand mark — `assets/moyoung_mark.png` (paper-plane logo).
+/// Tinted at paint time, so the same asset reads on light and dark surfaces.
 class MzMark extends StatelessWidget {
   final double size;
-  const MzMark({super.key, this.size = 34});
+  final bool onDark;
+  final bool tile;
+  const MzMark({
+    super.key,
+    this.size = 34,
+    this.onDark = false,
+    this.tile = false,
+  });
 
   @override
   Widget build(BuildContext context) {
     final p = MzPalette.of(context);
-    return Container(
+    final mark = Image.asset(
+      'assets/moyoung_mark.png',
       width: size,
       height: size,
+      fit: BoxFit.contain,
+      filterQuality: FilterQuality.high,
+      color: onDark ? Colors.white : p.ink,
+      colorBlendMode: BlendMode.srcIn,
+    );
+    if (!tile) return mark;
+    return Container(
+      width: size * 1.62,
+      height: size * 1.62,
+      alignment: Alignment.center,
       decoration: BoxDecoration(
         gradient: p.brandGradient,
-        borderRadius: BorderRadius.circular(size * 0.28),
+        borderRadius: BorderRadius.circular(size * 0.44),
         boxShadow: [
           BoxShadow(
-            color: p.primary.withValues(alpha: 0.35),
-            blurRadius: size * 0.5,
-            offset: Offset(0, size * 0.16),
+            color: p.primary.withValues(alpha: 0.32),
+            blurRadius: size * 0.7,
+            offset: Offset(0, size * 0.18),
           ),
         ],
       ),
-      child: CustomPaint(painter: _MzMarkPainter()),
+      child: Image.asset(
+        'assets/moyoung_mark.png',
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.high,
+        color: Colors.white,
+        colorBlendMode: BlendMode.srcIn,
+      ),
     );
   }
 }
 
-class _MzMarkPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final paint = Paint()
-      ..color = Colors.white
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = w * 0.085
-      ..strokeCap = StrokeCap.round;
-    final fill = Paint()..color = Colors.white;
-
-    // Back screen (outline).
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromLTWH(w * 0.16, w * 0.2, w * 0.44, w * 0.32),
-        Radius.circular(w * 0.06),
-      ),
-      paint,
-    );
-    // Front screen (filled).
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromLTWH(w * 0.4, w * 0.46, w * 0.44, w * 0.32),
-        Radius.circular(w * 0.06),
-      ),
-      fill,
-    );
-    // Signal dot between them.
-    canvas.drawCircle(Offset(w * 0.36, w * 0.6), w * 0.065, fill);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
+/// Official MO YOUNG wordmark (`assets/moyoung_wordmark.png`) plus the
+/// Chinese product line.
 class MzWordmark extends StatelessWidget {
   final bool onDark;
   final bool compact;
@@ -72,25 +65,21 @@ class MzWordmark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final titleColor = onDark ? Colors.white : MzPalette.of(context).ink;
-    final subColor = onDark
-        ? Colors.white.withValues(alpha: 0.62)
-        : MzPalette.of(context).muted;
+    final p = MzPalette.of(context);
+    final subColor = onDark ? Colors.white.withValues(alpha: 0.62) : p.muted;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          'MO YOUNG',
-          style: TextStyle(
-            fontSize: compact ? 14 : 17,
-            height: 1.1,
-            fontWeight: FontWeight.w800,
-            letterSpacing: compact ? 1.6 : 2.4,
-            color: titleColor,
-          ),
+        Image.asset(
+          'assets/moyoung_wordmark.png',
+          height: compact ? 13 : 17,
+          fit: BoxFit.contain,
+          filterQuality: FilterQuality.high,
+          color: onDark ? Colors.white : p.ink,
+          colorBlendMode: BlendMode.srcIn,
         ),
-        const SizedBox(height: 3),
+        SizedBox(height: compact ? 3 : 4),
         Text(
           compact ? '魔样远控' : '魔样远控 · MoYoung Desk',
           style: TextStyle(
@@ -486,10 +475,6 @@ class MzField extends StatelessWidget {
     );
   }
 }
-
-/// Dart's `TextInputFormatter` is not re-exported here to keep this file free
-/// of `flutter/services` imports at the call site.
-typedef TextInputFormatterLike = dynamic;
 
 /// Hover-aware icon button used in card corners.
 class MzIconAction extends StatefulWidget {

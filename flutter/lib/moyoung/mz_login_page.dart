@@ -200,7 +200,7 @@ class _MzLoginPageState extends State<MzLoginPage> {
       decoration: BoxDecoration(gradient: p.railGradient),
       child: Row(
         children: [
-          const MzMark(size: 38),
+          const MzMark(size: 26, onDark: true),
           const SizedBox(width: 12),
           const MzWordmark(onDark: true, compact: true),
           const Spacer(),
@@ -436,8 +436,8 @@ class _HeroPanel extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  const MzMark(size: 40),
-                  const SizedBox(width: 12),
+                  const MzMark(size: 34, onDark: true),
+                  const SizedBox(width: 14),
                   const MzWordmark(onDark: true),
                   const Spacer(),
                   Container(

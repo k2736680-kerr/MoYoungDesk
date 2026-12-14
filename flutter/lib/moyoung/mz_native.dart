@@ -67,7 +67,21 @@ class MzNative {
 
   static Future<void> loadRecent() async {
     try {
-      bind.mainLoadRecentPeers();
+      await bind.mainLoadRecentPeers();
+    } catch (_) {}
+  }
+
+  /// 重新生成一次性密码。
+  static Future<void> refreshPassword() async {
+    try {
+      await bind.mainUpdateTemporaryPassword();
+    } catch (_) {}
+  }
+
+  /// 服务被停止后手动拉起。
+  static Future<void> startService() async {
+    try {
+      await start_service(true);
     } catch (_) {}
   }
 }

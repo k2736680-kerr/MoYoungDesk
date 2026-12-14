@@ -89,6 +89,14 @@ Future<void> _shoot(
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(app);
   await tester.pump(const Duration(milliseconds: 400));
+  // Assets (the brand logo) decode asynchronously; force them before shooting.
+  await tester.runAsync(() async {
+    for (final element in find.byType(Image).evaluate()) {
+      final image = element.widget as Image;
+      await precacheImage(image.image, element);
+    }
+  });
+  await tester.pump(const Duration(milliseconds: 120));
   await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/$name'));
 }
 
