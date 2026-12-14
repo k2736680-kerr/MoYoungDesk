@@ -131,6 +131,11 @@ const String kOptionEnableBlockInput = "enable-block-input";
 const String kOptionEnablePrivacyMode = "enable-privacy-mode";
 /// MO YOUNG: auto Mode 2 + OS lock on remote auth (default on unless "N").
 const String kOptionForceSecurePrivacy = "force-secure-privacy";
+const String kOptionPrivacyPolicy = "privacy-policy";
+const String kOptionScenarioIdleSecs = "scenario-idle-secs";
+const String kOptionAllowControllerPrivacy = "allow-controller-privacy-screen";
+const String kOptionAutoPrivacyWhenAway = "auto-privacy-when-away";
+const String kOptionLockAfterDisconnect = "lock-after-disconnect";
 /// Configurable account registration path on the API server.
 const String kOptionRegisterApiPath = "register-api-path";
 const String kDefaultRegisterApiPath = "/api/register";

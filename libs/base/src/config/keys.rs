@@ -50,10 +50,21 @@ pub const OPTION_ENABLE_REMOTE_RESTART: &str = "enable-remote-restart";
 pub const OPTION_ENABLE_RECORD_SESSION: &str = "enable-record-session";
 pub const OPTION_ENABLE_BLOCK_INPUT: &str = "enable-block-input";
 pub const OPTION_ENABLE_PRIVACY_MODE: &str = "enable-privacy-mode";
-/// MO YOUNG fork: on authenticated remote desktop sessions, force Mode 2 (or
-/// platform equivalent) privacy + OS lock, and disable the local Ctrl+P escape.
-/// Empty / missing defaults to on (`option2bool` treats non-"N" as true).
+/// MO YOUNG fork (legacy master switch): when not "N", scenario privacy policy
+/// is active. Empty / missing defaults to on (`option2bool` treats non-"N" as true).
 pub const OPTION_FORCE_SECURE_PRIVACY: &str = "force-secure-privacy";
+/// MO YOUNG: privacy policy mode. Default / empty / "scenario" = scenario-based
+/// (attended → Shared/Privacy prompt; unattended → auto privacy + OS lock).
+/// Set to "off" to disable (same as force-secure-privacy=N).
+pub const OPTION_PRIVACY_POLICY: &str = "privacy-policy";
+/// Idle seconds after which an unlocked host is treated as unattended (default 180).
+pub const OPTION_SCENARIO_IDLE_SECS: &str = "scenario-idle-secs";
+/// Host allows the controller to turn the privacy screen on. Empty / missing = on.
+pub const OPTION_ALLOW_CONTROLLER_PRIVACY: &str = "allow-controller-privacy-screen";
+/// Host auto-enters privacy when away and connected with a password. Empty / missing = on.
+pub const OPTION_AUTO_PRIVACY_WHEN_AWAY: &str = "auto-privacy-when-away";
+/// Re-lock after disconnect when the host was away or locked at connect. Empty / missing = on.
+pub const OPTION_LOCK_AFTER_DISCONNECT: &str = "lock-after-disconnect";
 pub const OPTION_ENABLE_PERM_CHANGE_IN_ACCEPT_WINDOW: &str = "enable-perm-change-in-accept-window";
 pub const OPTION_HIDE_ELEVATE_BUTTON_IN_ACCEPT_WINDOW: &str =
     "hide-elevate-button-in-accept-window";
@@ -316,6 +327,11 @@ pub const KEYS_SETTINGS: &[&str] = &[
     OPTION_ENABLE_BLOCK_INPUT,
     OPTION_ENABLE_PRIVACY_MODE,
     OPTION_FORCE_SECURE_PRIVACY,
+    OPTION_PRIVACY_POLICY,
+    OPTION_SCENARIO_IDLE_SECS,
+    OPTION_ALLOW_CONTROLLER_PRIVACY,
+    OPTION_AUTO_PRIVACY_WHEN_AWAY,
+    OPTION_LOCK_AFTER_DISCONNECT,
     OPTION_ALLOW_SCOPE_VIOLATION_CLOSE,
     OPTION_ALLOW_SCOPE_VIOLATION_ALARM,
     OPTION_ALLOW_REMOTE_CONFIG_MODIFICATION,

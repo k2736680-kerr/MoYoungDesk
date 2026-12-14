@@ -2,6 +2,7 @@ use hbb_common::{allow_err, bail, lazy_static, log, ResultType};
 use std::{
     io::Error,
     sync::{
+        atomic::{AtomicBool, AtomicU8, Ordering},
         mpsc::{channel, Sender},
         Mutex,
     },
@@ -9,7 +10,7 @@ use std::{
 use winapi::{
     ctypes::c_int,
     shared::{
-        minwindef::{DWORD, FALSE, HMODULE, LOBYTE, LPARAM, LRESULT, UINT, WPARAM},
+        minwindef::{DWORD, FALSE, HMODULE, LPARAM, LRESULT, UINT, WPARAM},
         ntdef::NULL,
         windef::{HHOOK, POINT},
     },
@@ -21,8 +22,30 @@ const GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS: u32 = 4;
 
 const WM_USER_EXIT_HOOK: u32 = WM_USER + 1;
 
+/// 0=off, 1=block local (privacy), 2=presence-only (lock-screen / wait for host return)
+const HOOK_MODE_OFF: u8 = 0;
+const HOOK_MODE_BLOCK: u8 = 1;
+const HOOK_MODE_PRESENCE: u8 = 2;
+
+static HOOK_MODE: AtomicU8 = AtomicU8::new(HOOK_MODE_OFF);
+static LOCAL_HOST_RETURN: AtomicBool = AtomicBool::new(false);
+
 lazy_static::lazy_static! {
     static ref CUR_HOOK_THREAD_ID: Mutex<DWORD> = Mutex::new(0);
+}
+
+#[inline]
+fn note_local_host_input() {
+    LOCAL_HOST_RETURN.store(true, Ordering::SeqCst);
+}
+
+/// True once when local (non-enigo) keyboard/mouse was seen; clears the latch.
+pub fn take_local_host_return() -> bool {
+    LOCAL_HOST_RETURN.swap(false, Ordering::SeqCst)
+}
+
+pub fn clear_local_host_return() {
+    LOCAL_HOST_RETURN.store(false, Ordering::SeqCst);
 }
 
 fn do_hook(tx: Sender<String>) -> ResultType<(HHOOK, HHOOK)> {
@@ -97,7 +120,13 @@ fn do_hook(tx: Sender<String>) -> ResultType<(HHOOK, HHOOK)> {
     }
 }
 
-pub fn hook() -> ResultType<()> {
+fn start_hook_thread(mode: u8) -> ResultType<()> {
+    // Already running: just switch mode (block ↔ presence) without reinstalling.
+    if *CUR_HOOK_THREAD_ID.lock().unwrap() != 0 {
+        HOOK_MODE.store(mode, Ordering::SeqCst);
+        return Ok(());
+    }
+
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let hook_keyboard;
@@ -117,6 +146,8 @@ pub fn hook() -> ResultType<()> {
             if hook_keyboard.is_null() {
                 return;
             }
+
+            HOOK_MODE.store(mode, Ordering::SeqCst);
 
             let mut msg = MSG {
                 hwnd: NULL as _,
@@ -154,6 +185,7 @@ pub fn hook() -> ResultType<()> {
                 );
             }
 
+            HOOK_MODE.store(HOOK_MODE_OFF, Ordering::SeqCst);
             *CUR_HOOK_THREAD_ID.lock().unwrap() = 0;
         }
     });
@@ -172,6 +204,18 @@ pub fn hook() -> ResultType<()> {
     }
 }
 
+/// Privacy mode: block local input; remote (enigo) passes. Local activity latches host-return.
+pub fn hook() -> ResultType<()> {
+    clear_local_host_return();
+    start_hook_thread(HOOK_MODE_BLOCK)
+}
+
+/// Lock screen / wait-for-host: do not block, only latch local (non-enigo) activity.
+pub fn hook_presence() -> ResultType<()> {
+    clear_local_host_return();
+    start_hook_thread(HOOK_MODE_PRESENCE)
+}
+
 pub fn unhook() -> ResultType<()> {
     unsafe {
         let cur_hook_thread_id = CUR_HOOK_THREAD_ID.lock().unwrap();
@@ -184,6 +228,7 @@ pub fn unhook() -> ResultType<()> {
             }
         }
     }
+    HOOK_MODE.store(HOOK_MODE_OFF, Ordering::SeqCst);
     Ok(())
 }
 
@@ -204,44 +249,27 @@ pub extern "system" fn privacy_mode_hook_keyboard(
 
     unsafe {
         if (*ks).dwExtraInfo != enigo::ENIGO_INPUT_EXTRA_VALUE {
-            // Disable alt key. Alt + Tab will switch windows.
+            // Local (host) input — not remote enigo.
+            note_local_host_input();
+            let mode = HOOK_MODE.load(Ordering::SeqCst);
+            if mode == HOOK_MODE_PRESENCE {
+                return CallNextHookEx(NULL as _, code, w_param, l_param);
+            }
+            // HOOK_MODE_BLOCK (and default): consume local keys.
             if (*ks).flags & LLKHF_ALTDOWN == LLKHF_ALTDOWN {
                 return 1;
             }
 
             match w_param2 {
-                WM_KEYDOWN => {
-                    // MO YOUNG / force-secure-privacy: no local Ctrl+P escape.
-                    // Remote (enigo) input is already allowed via ENIGO_INPUT_EXTRA_VALUE.
-                    if super::is_force_secure_privacy_enabled() {
-                        return 1;
-                    }
-
-                    // Upstream behavior: disable all keys other than P and Ctrl.
-                    if ![80, 162, 163].contains(&(*ks).vkCode) {
-                        return 1;
-                    }
-
-                    // NOTE: GetKeyboardState may not work well...
-
-                    // Check if Ctrl + P is pressed
-                    let cltr_down = (GetKeyState(VK_CONTROL) as u16) & (0x8000 as u16) > 0;
-                    let key = LOBYTE((*ks).vkCode as _);
-                    if cltr_down && (key == 'p' as u8 || key == 'P' as u8) {
-                        // Ctrl + P is pressed, turn off privacy mode
-                        if let Some(Err(e)) = super::turn_off_privacy(
-                            super::INVALID_PRIVACY_MODE_CONN_ID,
-                            Some(super::PrivacyModeState::OffByPeer),
-                        ) {
-                            log::error!("Failed to off_privacy {}", e);
-                        }
-                    }
-                }
-                WM_KEYUP => {
-                    log::trace!("WM_KEYUP {}", (*ks).vkCode);
+                WM_KEYDOWN | WM_KEYUP => {
+                    // MO YOUNG scenario privacy: block ALL local keyboard while privacy
+                    // hooks are active. Ctrl+P escape removed entirely. Remote (enigo)
+                    // input is already allowed via ENIGO_INPUT_EXTRA_VALUE above.
+                    return 1;
                 }
                 _ => {
                     log::trace!("KEYBOARD OTHER {} {}", w_param2, (*ks).vkCode);
+                    return 1;
                 }
             }
         }
@@ -264,6 +292,10 @@ pub extern "system" fn privacy_mode_hook_mouse(
     let ms = l_param as PMOUSEHOOKSTRUCT;
     unsafe {
         if (*ms).dwExtraInfo != enigo::ENIGO_INPUT_EXTRA_VALUE {
+            note_local_host_input();
+            if HOOK_MODE.load(Ordering::SeqCst) == HOOK_MODE_PRESENCE {
+                return CallNextHookEx(NULL as _, code, w_param, l_param);
+            }
             return 1;
         }
     }

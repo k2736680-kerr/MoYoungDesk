@@ -367,6 +367,16 @@ Widget buildConnectionCard(Client client) {
       crossAxisAlignment: CrossAxisAlignment.start,
       key: ValueKey(client.id),
       children: [
+        if (client.scenarioControlBar &&
+            client.authorized &&
+            !client.disconnected)
+          _ScenarioControlBar(client: client),
+        if (client.scenarioPrompt && client.authorized && !client.disconnected)
+          _ScenarioModePrompt(client: client),
+        if (client.scenarioPrivacyRequest &&
+            client.authorized &&
+            !client.disconnected)
+          _ScenarioPrivacyAllow(client: client),
         _CmHeader(client: client),
         client.type_() == ClientType.file ||
                 client.type_() == ClientType.portForward ||
@@ -383,6 +393,172 @@ Widget buildConnectionCard(Client client) {
       ],
     ).paddingSymmetric(vertical: 4.0, horizontal: 8.0),
   );
+}
+
+/// MO YOUNG: persistent "being remotely controlled" bar + End session.
+class _ScenarioControlBar extends StatelessWidget {
+  final Client client;
+  const _ScenarioControlBar({required this.client});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFE65100),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.visibility, color: Colors.white, size: 16),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              client.scenarioMode == 'privacy'
+                  ? '远程控制中，点击或按键进入共享'
+                  : '正在被远程控制：${client.name.isEmpty ? client.peerId : client.name}',
+              style: const TextStyle(color: Colors.white, fontSize: 13),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          TextButton(
+            onPressed: () {
+              bind.cmSwitchPermission(
+                  connId: client.id, name: 'scenario-end', enabled: true);
+            },
+            child: const Text('结束会话', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// MO YOUNG: attended-host prompt Shared (default) / Privacy.
+class _ScenarioModePrompt extends StatelessWidget {
+  final Client client;
+  const _ScenarioModePrompt({required this.client});
+
+  @override
+  Widget build(BuildContext context) {
+    final who = client.name.isEmpty ? client.peerId : client.name;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceVariant,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('$who 请求控制本机',
+              style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 4),
+          Text('请选择模式：共享（默认同屏双方控制）或隐私（黑屏锁屏）。',
+              style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () {
+                    bind.cmSwitchPermission(
+                        connId: client.id,
+                        name: 'scenario-privacy',
+                        enabled: false);
+                  },
+                  child: const Text('共享'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () {
+                    bind.cmSwitchPermission(
+                        connId: client.id,
+                        name: 'scenario-privacy',
+                        enabled: true);
+                  },
+                  child: const Text('隐私'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () {
+                    bind.cmSwitchPermission(
+                        connId: client.id,
+                        name: 'scenario-reject',
+                        enabled: true);
+                  },
+                  child: const Text('拒绝'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// MO YOUNG: controller requested privacy — local Allow required.
+class _ScenarioPrivacyAllow extends StatelessWidget {
+  final Client client;
+  const _ScenarioPrivacyAllow({required this.client});
+
+  @override
+  Widget build(BuildContext context) {
+    final who = client.name.isEmpty ? client.peerId : client.name;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF3E0),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('$who 请求进入隐私模式',
+              style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () {
+                    bind.cmSwitchPermission(
+                        connId: client.id,
+                        name: 'scenario-allow-privacy',
+                        enabled: true);
+                  },
+                  child: const Text('允许'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () {
+                    bind.cmSwitchPermission(
+                        connId: client.id,
+                        name: 'scenario-privacy',
+                        enabled: false);
+                  },
+                  child: const Text('拒绝'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _AppIcon extends StatelessWidget {

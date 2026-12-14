@@ -1192,12 +1192,25 @@ Future<bool?> registerDialog({String? prefillUsername}) async {
   final confirm = TextEditingController();
   String? errorText;
   var isInProgress = false;
+  var isCloseHovered = false;
+  // Close icon sets this immediately. Mask and system back remove the overlay
+  // without calling onDialogCancel, so also treat a detached dialog as closed.
+  var dismissed = false;
+  final dialogKey = GlobalKey();
 
   bool validEmail(String v) {
     return RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(v.trim());
   }
 
+  bool dialogClosed() => dismissed || dialogKey.currentContext == null;
+
   return gFFI.dialogManager.show<bool>((setState, close, context) {
+    onDialogCancel() {
+      dismissed = true;
+      isInProgress = false;
+      close(false);
+    }
+
     Future<void> onRegister() async {
       final u = username.text.trim();
       final e = email.text.trim();
@@ -1226,10 +1239,12 @@ Future<bool?> registerDialog({String? prefillUsername}) async {
       try {
         await gFFI.userModel
             .register(username: u, email: e, password: p);
+        if (dialogClosed()) return;
         showToast('注册成功，请登录');
         close(true);
         await loginDialog();
       } on RequestException catch (err) {
+        if (dialogClosed()) return;
         setState(() => errorText = translate(err.cause).isEmpty
             ? err.cause
             : translate(err.cause));
@@ -1238,25 +1253,59 @@ Future<bool?> registerDialog({String? prefillUsername}) async {
           errorText = err.cause;
         }
       } catch (err) {
+        if (dialogClosed()) return;
         setState(() => errorText = '注册失败：$err');
       } finally {
-        setState(() => isInProgress = false);
+        if (!dialogClosed()) {
+          setState(() => isInProgress = false);
+        }
       }
     }
 
+    final title = Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const MoYoungLogoHeader(compact: true),
+              Text('注册魔样账号', style: MoYoungBrand.titleStyle(context))
+                  .marginOnly(left: MyTheme.dialogPadding),
+              Text(
+                '将调用 API 服务器的注册接口（默认 /api/register）',
+                style: MoYoungBrand.labelStyle(context),
+              ).marginOnly(left: MyTheme.dialogPadding, top: 4, bottom: 8),
+            ],
+          ),
+        ),
+        MouseRegion(
+          onEnter: (_) => setState(() => isCloseHovered = true),
+          onExit: (_) => setState(() => isCloseHovered = false),
+          child: InkWell(
+            child: Icon(
+              Icons.close,
+              size: 25,
+              color: isCloseHovered
+                  ? Colors.white
+                  : Theme.of(context)
+                      .textTheme
+                      .titleLarge
+                      ?.color
+                      ?.withOpacity(0.55),
+            ),
+            onTap: onDialogCancel,
+            hoverColor: Colors.red,
+            borderRadius: BorderRadius.circular(5),
+          ),
+        ).marginOnly(top: 10, right: 15),
+      ],
+    );
+
     return CustomAlertDialog(
-      title: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const MoYoungLogoHeader(compact: true),
-          Text('注册魔样账号', style: MoYoungBrand.titleStyle(context))
-              .marginOnly(left: MyTheme.dialogPadding),
-          Text(
-            '将调用 API 服务器的注册接口（默认 /api/register）',
-            style: MoYoungBrand.labelStyle(context),
-          ).marginOnly(left: MyTheme.dialogPadding, top: 4, bottom: 8),
-        ],
-      ),
+      key: dialogKey,
+      title: title,
       titlePadding: EdgeInsets.zero,
       contentBoxConstraints: const BoxConstraints(minWidth: 420),
       content: Column(
@@ -1312,8 +1361,8 @@ Future<bool?> registerDialog({String? prefillUsername}) async {
           ),
         ],
       ),
-      onCancel: () => close(false),
+      onCancel: onDialogCancel,
       onSubmit: onRegister,
     );
-  });
+  }, clickMaskDismiss: true, backDismiss: true);
 }

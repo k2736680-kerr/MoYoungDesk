@@ -430,6 +430,24 @@ pub mod amyuni_idd {
     // to-do: Maybe a better way is to add an option asking the user if plug out all virtual displays on disconnect.
     static VIRTUAL_DISPLAY_COUNT: atomic::AtomicUsize = atomic::AtomicUsize::new(0);
 
+    /// True when `usbmmidd_v2\usbmmIdd.inf` sits next to the running exe.
+    pub fn driver_files_present() -> bool {
+        let Ok(exe_file) = std::env::current_exe() else {
+            return false;
+        };
+        let Some(cur_dir) = exe_file.parent() else {
+            return false;
+        };
+        cur_dir.join(INF_PATH).is_file()
+    }
+
+    /// True when the Amyuni virtual display driver is already present on the system.
+    pub fn is_driver_installed() -> bool {
+        windows::get_display_drivers()
+            .iter()
+            .any(|(s, c)| s == super::AMYUNI_IDD_DEVICE_STRING && *c == 0)
+    }
+
     fn get_deviceinstaller64_work_dir() -> ResultType<Option<Vec<u8>>> {
         let cur_exe = std::env::current_exe()?;
         let Some(cur_dir) = cur_exe.parent() else {
@@ -523,7 +541,10 @@ pub mod amyuni_idd {
         };
         let inf_path = cur_dir.join(INF_PATH);
         if !inf_path.exists() {
-            bail!("Driver inf file not found.");
+            bail!(
+                "Driver inf file not found (expected {} next to exe). Mode 2 unavailable.",
+                INF_PATH
+            );
         }
         let inf_path = inf_path.to_string_lossy().to_string();
 

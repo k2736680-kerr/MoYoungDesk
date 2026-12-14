@@ -2,49 +2,30 @@
 
 Product brand: **MO YOUNG** / **魔样**. Local-only customized fork of [rustdesk/rustdesk](https://github.com/rustdesk/rustdesk).
 
-Branch: `moyoung-custom`  
 Do **not** push this fork unless explicitly requested.
 
-## This turn: force secure privacy (ToDesk-like)
+## Scenario privacy policy (default on)
 
-Policy (default on; set option `force-secure-privacy=N` to disable):
+Options: `force-secure-privacy` (master, default on), `privacy-policy=scenario` (default), `scenario-idle-secs` (default 180).
 
-1. When a **remote desktop** session authenticates on the controlled host, auto-enter privacy.
-2. Prefer **Mode 2** (`privacy_mode_impl_virtual_display`) on Windows when installed + service running.
-3. Then call **OS lock** (`LockWorkStation` / macOS lock sequence / Linux screensaver lock).
-4. Local **Ctrl+P** escape in `src/privacy_mode/win_input.rs` is disabled while force-secure-privacy is on.
-5. Controller (remote) input remains allowed via enigo / remote path.
+1. **Host attended** (unlocked + recent input): local prompt「X 请求控制」→ **共享** (default, same screen, both control, no blackout) or **隐私**. Persistent bar「正在被远程控制」+「结束会话」. Controller cannot force privacy; a privacy request needs local **允许**.
+2. **Host unattended** (locked / idle / prelogin / permanent-password path): auto privacy — Windows Mode 2 blackout (fallback Mode 1), macOS blackout, then OS lock (`LockWorkStation` / `CGSession -suspend`). Unhook input before lock on Windows; `turn_off_before_lock` on macOS. On disconnect: restore displays, leave host locked.
+3. **During privacy**: all local keyboard/mouse blocked; **Ctrl+P removed** (`win_input.rs`). Only exit is OS password unlock.
+4. **After OS unlock during privacy**: do **not** drop remote. Auto switch to Shared, restore displays, show control bar, notify controller「主机已返回，已切换为共享模式」.
 
 ### Key files
 
 | File | Change |
 |---|---|
-| `libs/base/src/config/keys.rs` | `OPTION_FORCE_SECURE_PRIVACY` |
-| `src/privacy_mode.rs` | Prefer Mode 2 default; helpers `is_force_secure_privacy_enabled` / `preferred_secure_privacy_impl` |
-| `src/privacy_mode/win_input.rs` | Block local Ctrl+P when force mode on |
-| `src/server/connection.rs` | Auto privacy + lock after remote auth |
+| `libs/base/src/config/keys.rs` | `OPTION_PRIVACY_POLICY`, `OPTION_SCENARIO_IDLE_SECS` |
+| `src/privacy_mode.rs` | scenario helpers, `host_is_unattended`, unhook-before-lock |
+| `src/privacy_mode/win_input.rs` | block all local keys; no Ctrl+P |
+| `src/server/connection.rs` | scenario policy + unlock→Shared |
+| `src/ipc.rs` / `ui_cm_interface.rs` | `ScenarioUi` + client fields |
+| Flutter CM / settings | Chinese prompt, control bar, policy toggle |
 
 ### Platform notes
 
-- **Windows**: Mode 2 + `LockWorkStation`. Requires installed service + virtual display/IDD for real Mode 2. **Must be built and tested on Windows** — this Mac cannot cross-compile/run those paths.
-- **macOS**: Privacy blackout then `turn_off_before_lock` + lock (gamma vs secure desktop). Needs Accessibility / Screen Recording TCC.
-- **Linux**: No privacy impl; OS lock only.
-- **Mobile hosts**: out of scope (no privacy module).
-
-## UI redesign (`moyoung-ui` branch)
-
-- Brand tokens + logo: `flutter/lib/common/widgets/moyoung_brand.dart`, assets `moyoung_mark.*` / `moyoung_logo.png` / `moyoung_wordmark.png`
-- Home / connect restyle: `desktop_home_page.dart`, `connection_page.dart`, `connection_page_title.dart`
-- Login + in-app register (`/api/register` configurable via `register-api-path`): `login.dart`, `user_model.dart`
-- Settings Account + force-secure-privacy toggle: `desktop_setting_page.dart`
-- App display name set to `MO YOUNG` in `src/flutter_ffi.rs` when still default RustDesk
-
-## Build prerequisites (macOS host)
-
-Heavy; do not install casually:
-
-- Rust toolchain (`rustup`, edition/rust-version ≥ 1.75)
-- Flutter (matching RustDesk docs; typically 3.x)
-- Xcode + CLT
-- vcpkg + deps for scrap/codecs as per upstream README
-- Submodule: `libs/hbb_common` (already initialized in this checkout)
+- **Windows**: Mode 2 needs installed service + IDD. Build/test on Windows host.
+- **macOS**: blackout then `turn_off_before_lock` + lock.
+- **Linux**: lock-only when no privacy impl.

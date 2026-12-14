@@ -1790,6 +1790,11 @@ pub fn is_root() -> bool {
     crate::username() == "root"
 }
 
+/// Best-effort idle seconds. Returns 0 when unknown (treat as attended).
+pub fn idle_seconds() -> u64 {
+    0
+}
+
 fn is_opensuse() -> bool {
     if let Ok(res) = run_cmds("cat /etc/os-release | grep opensuse") {
         if !res.is_empty() {

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/consts.dart';
@@ -40,6 +41,7 @@ class ServerModel with ChangeNotifier {
   bool _allowNumericOneTimePassword = false;
   String _approveMode = "";
   int _zeroClientLengthCounter = 0;
+  int? _privacyConsentConn;
 
   late String _emptyIdShow;
   late final IDTextEditingController _serverId;
@@ -294,6 +296,90 @@ class ServerModel with ChangeNotifier {
     }
   }
 
+  /// `showCmWindow` minimizes. Privacy consent has to raise the CM window itself.
+  void _raisePrivacyConsent(Client client) {
+    windowManager.setOpacity(1);
+    windowManager.show();
+    windowManager.restore();
+    windowManager.focus();
+    windowManager.setAlwaysOnTop(true);
+    if (client.scenarioPrivacyRequest) {
+      showPrivacyConsent({
+        'conn': client.id,
+        'who': client.name.isEmpty ? client.peerId : client.name,
+      });
+    }
+  }
+
+  /// Controller asked for privacy. The CM process has the overlay and shows
+  /// the in-app dialog. The main window has no overlay, so it only records
+  /// that the request reached this desktop process.
+  void showPrivacyConsent(Map<String, dynamic> evt) {
+    final conn = int.tryParse('${evt['conn'] ?? ''}') ?? 0;
+    if (conn == 0 || _privacyConsentConn == conn) {
+      return;
+    }
+    _privacyConsentConn = conn;
+    final who = '${evt['who'] ?? ''}'.trim();
+    _notePrivacyConsentUi(conn, 'shown');
+    if (desktopType != DesktopType.cm) {
+      return;
+    }
+    windowManager.show();
+    windowManager.restore();
+    windowManager.focus();
+    windowManager.setAlwaysOnTop(true);
+    parent.target?.dialogManager.show((setState, close, context) {
+      void answer(bool allow) {
+        _notePrivacyConsentUi(conn, allow ? 'allow' : 'deny');
+        _writePrivacyConsentAnswer(conn, allow);
+        _privacyConsentConn = null;
+        windowManager.setAlwaysOnTop(false);
+        close();
+      }
+
+      return CustomAlertDialog(
+        title: const Text('MoYoungDesk'),
+        content: Text(who.isEmpty ? '控制端请求开启隐私屏' : '$who 请求开启隐私屏'),
+        actions: [
+          TextButton(
+            onPressed: () => answer(false),
+            child: const Text('拒绝'),
+          ),
+          ElevatedButton(
+            onPressed: () => answer(true),
+            child: const Text('允许'),
+          ),
+        ],
+      );
+    });
+  }
+
+  void _notePrivacyConsentUi(int conn, String event) {
+    try {
+      final dir = Directory(
+          '${Platform.environment['HOME']}/Library/Logs/MoYoungDesk');
+      dir.createSync(recursive: true);
+      final f = File('${dir.path}/privacy-consent-ui.log');
+      final stamp = DateTime.now().toIso8601String().replaceFirst('T', ' ');
+      f.writeAsStringSync(
+        '[$stamp] privacy-consent-ui: conn=$conn event=$event\n',
+        mode: FileMode.append,
+      );
+    } catch (_) {}
+  }
+
+  void _writePrivacyConsentAnswer(int conn, bool allow) {
+    try {
+      final dir = Directory(
+          '${Platform.environment['HOME']}/Library/Logs/MoYoungDesk');
+      dir.createSync(recursive: true);
+      File('${dir.path}/privacy-consent-answer').writeAsStringSync(
+        '$conn ${allow ? 'allow' : 'deny'}\n',
+      );
+    } catch (_) {}
+  }
+
   toggleAudio() async {
     if (clients.any((c) => !c.disconnected)) {
       await showClientsMayNotBeChangedAlert(parent.target);
@@ -543,16 +629,36 @@ class ServerModel with ChangeNotifier {
         } else {
           if (_clients[index].authorized) {
             _clients[index].privacyMode = client.privacyMode;
+            _clients[index].scenarioPrompt = client.scenarioPrompt;
+            _clients[index].scenarioControlBar = client.scenarioControlBar;
+            _clients[index].scenarioMode = client.scenarioMode;
+            _clients[index].scenarioPrivacyRequest =
+                client.scenarioPrivacyRequest;
+            if (client.scenarioPrivacyRequest || client.scenarioPrompt) {
+              cmHiddenTimer?.cancel();
+              cmHiddenTimer = null;
+              _raisePrivacyConsent(client);
+            }
             notifyListeners();
             return;
           }
           _clients[index].authorized = true;
           _clients[index].privacyMode = client.privacyMode;
+          _clients[index].scenarioPrompt = client.scenarioPrompt;
+          _clients[index].scenarioControlBar = client.scenarioControlBar;
+          _clients[index].scenarioMode = client.scenarioMode;
+          _clients[index].scenarioPrivacyRequest =
+              client.scenarioPrivacyRequest;
         }
       } else {
         final index = _clients.indexWhere((c) => c.id == client.id);
         if (index >= 0) {
           _clients[index].privacyMode = client.privacyMode;
+          _clients[index].scenarioPrompt = client.scenarioPrompt;
+          _clients[index].scenarioControlBar = client.scenarioControlBar;
+          _clients[index].scenarioMode = client.scenarioMode;
+          _clients[index].scenarioPrivacyRequest =
+              client.scenarioPrivacyRequest;
           notifyListeners();
           return;
         }
@@ -589,11 +695,15 @@ class ServerModel with ChangeNotifier {
       if (!hideCm) windowOnTop(null);
     });
     // Only do the hidden task when on Desktop.
-    if (client.authorized && isDesktop) {
+    if (client.authorized && isDesktop && !client.scenarioPrivacyRequest) {
       cmHiddenTimer = Timer(const Duration(seconds: 3), () {
         if (!hideCm) windowManager.minimize();
         cmHiddenTimer = null;
       });
+    }
+    if (client.scenarioPrivacyRequest || client.scenarioPrompt) {
+      cmHiddenTimer?.cancel();
+      _raisePrivacyConsent(client);
     }
     parent.target?.chatModel
         .updateConnIdOfKey(MessageKey(client.peerId, client.id));
@@ -828,6 +938,10 @@ class Client {
   bool fromSwitch = false;
   bool inVoiceCall = false;
   bool incomingVoiceCall = false;
+  bool scenarioPrompt = false;
+  bool scenarioControlBar = false;
+  String scenarioMode = '';
+  bool scenarioPrivacyRequest = false;
 
   RxInt unreadChatMessageCount = 0.obs;
 
@@ -857,6 +971,10 @@ class Client {
     fromSwitch = json['from_switch'];
     inVoiceCall = json['in_voice_call'];
     incomingVoiceCall = json['incoming_voice_call'];
+    scenarioPrompt = json['scenario_prompt'] ?? false;
+    scenarioControlBar = json['scenario_control_bar'] ?? false;
+    scenarioMode = json['scenario_mode'] ?? '';
+    scenarioPrivacyRequest = json['scenario_privacy_request'] ?? false;
   }
 
   Map<String, dynamic> toJson() {
@@ -882,6 +1000,10 @@ class Client {
     data['from_switch'] = fromSwitch;
     data['in_voice_call'] = inVoiceCall;
     data['incoming_voice_call'] = incomingVoiceCall;
+    data['scenario_prompt'] = scenarioPrompt;
+    data['scenario_control_bar'] = scenarioControlBar;
+    data['scenario_mode'] = scenarioMode;
+    data['scenario_privacy_request'] = scenarioPrivacyRequest;
     return data;
   }
 

@@ -393,6 +393,8 @@ class FfiModel with ChangeNotifier {
         parent.target?.fileModel.jobController.updateFolderFiles(evt);
       } else if (name == 'add_connection') {
         parent.target?.serverModel.addConnection(evt);
+      } else if (name == 'privacy_consent') {
+        parent.target?.serverModel.showPrivacyConsent(evt);
       } else if (name == 'on_client_remove') {
         parent.target?.serverModel.onClientRemove(evt);
       } else if (name == 'update_quality_status') {

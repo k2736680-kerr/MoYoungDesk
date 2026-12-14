@@ -1292,6 +1292,11 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
                   context, 'Enable privacy mode', kOptionEnablePrivacyMode,
                   enabled: enabled, fakeValue: fakeValue),
             _forceSecurePrivacyInfo(context),
+            _privacyHostSwitch(context, '允许控制端开启隐私屏',
+                kOptionAllowControllerPrivacy),
+            _privacyHostSwitch(
+                context, '机主不在时自动隐私', kOptionAutoPrivacyWhenAway),
+            _privacyHostSwitch(context, '断开后自动锁屏', kOptionLockAfterDisconnect),
             _OptionCheckBox(context, 'Enable remote configuration modification',
                 kOptionAllowRemoteConfigModification,
                 enabled: enabled, fakeValue: fakeValue),
@@ -1303,17 +1308,49 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
     return tmpWrapper();
   }
 
-  /// MO YOUNG: surface force-secure-privacy (default on) as documented toggle.
+  /// Host privacy switches. Empty means on. Persisted immediately.
+  Widget _privacyHostSwitch(BuildContext context, String label, String key) {
+    final enabled = bind.mainGetOptionSync(key: key) != 'N';
+    return GestureDetector(
+      onTap: () async {
+        await bind.mainSetOption(key: key, value: enabled ? 'N' : 'Y');
+        setState(() {});
+      },
+      child: Row(
+        children: [
+          Checkbox(
+            value: enabled,
+            onChanged: (v) async {
+              await bind.mainSetOption(key: key, value: v == true ? 'Y' : 'N');
+              setState(() {});
+            },
+          ).marginOnly(right: 5),
+          Expanded(
+            child: Text(
+              label,
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+          ),
+        ],
+      ).marginOnly(left: _kCheckBoxLeftMargin),
+    );
+  }
+
+  /// MO YOUNG: scenario privacy policy (default on).
   Widget _forceSecurePrivacyInfo(BuildContext context) {
     final raw = bind.mainGetOptionSync(key: kOptionForceSecurePrivacy);
-    final enabled = raw != 'N';
+    final policy = bind.mainGetOptionSync(key: kOptionPrivacyPolicy);
+    final enabled = raw != 'N' && policy != 'off';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         GestureDetector(
           onTap: () async {
+            final next = !enabled;
             await bind.mainSetOption(
-                key: kOptionForceSecurePrivacy, value: enabled ? 'N' : 'Y');
+                key: kOptionForceSecurePrivacy, value: next ? 'Y' : 'N');
+            await bind.mainSetOption(
+                key: kOptionPrivacyPolicy, value: next ? 'scenario' : 'off');
             setState(() {});
           },
           child: Row(
@@ -1321,15 +1358,18 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
               Checkbox(
                 value: enabled,
                 onChanged: (v) async {
+                  final next = v == true;
                   await bind.mainSetOption(
-                      key: kOptionForceSecurePrivacy,
-                      value: (v == true) ? 'Y' : 'N');
+                      key: kOptionForceSecurePrivacy, value: next ? 'Y' : 'N');
+                  await bind.mainSetOption(
+                      key: kOptionPrivacyPolicy,
+                      value: next ? 'scenario' : 'off');
                   setState(() {});
                 },
               ).marginOnly(right: 5),
               Expanded(
                 child: Text(
-                  '强制安全隐私（会话开始自动锁屏）',
+                  '场景化隐私策略（默认开启）',
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
               ),
@@ -1339,7 +1379,9 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
         Padding(
           padding: EdgeInsets.only(left: _kCheckBoxLeftMargin + 40, bottom: 8),
           child: Text(
-            '开启后：远程桌面认证成功即进入隐私模式（Windows 优先模式 2）并锁定本机；本地 Ctrl+P 无法退出。关闭请设为 N。',
+            '本机有人：默认共享；控制端可随时一键开关隐私屏，无需本机确认（在上方关闭「允许控制端开启隐私屏」即可禁止）。'
+            '本机不在：密码连接后自动隐私；解锁后立即黑屏。本地点击或按键退出隐私并进入共享。'
+            '控制端可随时关闭隐私屏。',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context)
                       .textTheme

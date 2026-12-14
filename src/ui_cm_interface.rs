@@ -149,6 +149,14 @@ pub struct Client {
     pub from_switch: bool,
     pub in_voice_call: bool,
     pub incoming_voice_call: bool,
+    /// MO YOUNG: show Shared/Privacy prompt for attended host.
+    pub scenario_prompt: bool,
+    /// MO YOUNG: show "being remotely controlled" bar + End session.
+    pub scenario_control_bar: bool,
+    /// "shared" | "privacy" | ""
+    pub scenario_mode: String,
+    /// Controller requested privacy; waiting for local Allow.
+    pub scenario_privacy_request: bool,
     #[serde(skip)]
     #[cfg(not(any(target_os = "ios")))]
     tx: UnboundedSender<Data>,
@@ -261,6 +269,10 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
             tx,
             in_voice_call: false,
             incoming_voice_call: false,
+            scenario_prompt: false,
+            scenario_control_bar: false,
+            scenario_mode: String::new(),
+            scenario_privacy_request: false,
         };
         CLIENTS
             .write()
@@ -348,6 +360,7 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
         }
     }
 }
+
 
 #[inline]
 #[cfg(not(any(target_os = "ios")))]
@@ -672,6 +685,23 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
                                 }
                                 Data::CloseVoiceCall(reason) => {
                                     self.cm.voice_call_closed(self.conn_id, reason.as_str());
+                                }
+                                Data::ScenarioUi {
+                                    prompt,
+                                    control_bar,
+                                    mode,
+                                    privacy_request,
+                                } => {
+                                    if let Some(client) =
+                                        CLIENTS.write().unwrap().get_mut(&self.conn_id)
+                                    {
+                                        client.scenario_prompt = prompt;
+                                        client.scenario_control_bar = control_bar;
+                                        client.scenario_mode = mode;
+                                        client.scenario_privacy_request = privacy_request;
+                                        let cloned = client.clone();
+                                        self.cm.ui_handler.add_connection(&cloned);
+                                    }
                                 }
                                 #[cfg(target_os = "windows")]
                                 Data::ClipboardNonFile(_) => {

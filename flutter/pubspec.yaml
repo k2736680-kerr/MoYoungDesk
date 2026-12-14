@@ -113,7 +113,8 @@ dependencies:
   extended_text: 15.0.2
   xterm: 4.0.0
   sqflite: 2.2.0
-  google_fonts: ^8.1.0
+  # 8.x needs Dart >=3.9; pin for Flutter 3.29.3 (Dart 3.7.2) Windows builds.
+  google_fonts: 6.3.2
   vector_math: ^2.1.4
 
 dev_dependencies:

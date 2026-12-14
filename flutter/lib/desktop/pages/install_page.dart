@@ -178,7 +178,6 @@ class _InstallPageBodyState extends State<_InstallPageBody>
                           .marginOnly(right: 10),
                       TextField(
                         controller: controller,
-                        readOnly: true,
                         decoration: InputDecoration(
                           contentPadding: EdgeInsets.all(0.75 * em),
                         ),
@@ -269,12 +268,18 @@ class _InstallPageBodyState extends State<_InstallPageBody>
                       style: buttonStyle,
                     ).marginOnly(right: 10),
                   ),
-                  Obx(
-                    () => ElevatedButton.icon(
-                      icon: Icon(Icons.done_rounded, size: 16),
-                      label: Text(translate('Accept and Install')),
-                      onPressed: btnEnabled.value ? install : null,
-                      style: buttonStyle,
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: controller,
+                    builder: (context, value, _) => Obx(
+                      () => ElevatedButton.icon(
+                        icon: Icon(Icons.done_rounded, size: 16),
+                        label: Text(translate('Accept and Install')),
+                        onPressed: btnEnabled.value &&
+                                value.text.trim().isNotEmpty
+                            ? install
+                            : null,
+                        style: buttonStyle,
+                      ),
                     ),
                   ),
                   Offstage(
@@ -300,6 +305,7 @@ class _InstallPageBodyState extends State<_InstallPageBody>
   Future<void> install() async {
     if (!btnEnabled.value) return;
     final installPath = controller.text;
+    if (installPath.trim().isEmpty) return;
     do_install() {
       btnEnabled.value = false;
       cancelEnabled.value = false;

@@ -277,7 +277,7 @@ class ToolbarState {
 
     try {
       // Load both states in parallel for better performance
-      final results = await Future.wait([
+      final results = await Future.wait<bool?>([
         bind.sessionGetToggleOption(
             sessionId: sessionId, arg: kOptionCollapseToolbar),
         bind.sessionGetToggleOption(
@@ -1792,26 +1792,13 @@ class _DisplayMenuState extends State<_DisplayMenu> {
           (ffiModel.keyboard || privacyModeState.isNotEmpty)) {
         final privacyModeList =
             toolbarPrivacyMode(privacyModeState, context, id, ffi);
-        if (privacyModeList.length == 1) {
-          menuChildren.add(CkbMenuButton(
-              value: privacyModeList[0].value,
-              onChanged: privacyModeList[0].onChanged,
-              child: privacyModeList[0].child,
-              ffi: ffi));
-        } else if (privacyModeList.length > 1) {
-          menuChildren.addAll([
-            Divider(),
-            _SubmenuButton(
-                ffi: widget.ffi,
-                child: Text(translate('Privacy mode')),
-                menuChildren: privacyModeList
-                    .map((e) => CkbMenuButton(
-                        value: e.value,
-                        onChanged: e.onChanged,
-                        child: e.child,
-                        ffi: ffi))
-                    .toList()),
-          ]);
+        if (privacyModeList.isNotEmpty) {
+          final item = privacyModeList.first;
+          menuChildren.add(Obx(() => CkbMenuButton(
+              value: privacyModeState.isNotEmpty,
+              onChanged: item.onChanged,
+              child: item.child,
+              ffi: ffi)));
         }
       }
       return menuChildren;

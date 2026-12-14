@@ -3,6 +3,35 @@ use hbb_common::{anyhow::anyhow, ResultType};
 
 extern "C" {
     fn MacSetPrivacyMode(on: bool) -> bool;
+    fn MacStartLocalPresence() -> bool;
+    fn MacTakeLocalHostReturn() -> bool;
+    fn MacClearLocalHostReturn();
+    fn MacSessionScreenLocked() -> bool;
+    fn MacPrivacyOverlayCount() -> i32;
+}
+
+pub fn session_screen_locked() -> bool {
+    unsafe { MacSessionScreenLocked() }
+}
+
+pub fn privacy_overlay_count() -> i32 {
+    unsafe { MacPrivacyOverlayCount() }
+}
+
+pub fn start_local_presence() {
+    unsafe {
+        MacStartLocalPresence();
+    }
+}
+
+pub fn take_local_host_return() -> bool {
+    unsafe { MacTakeLocalHostReturn() }
+}
+
+pub fn clear_local_host_return() {
+    unsafe {
+        MacClearLocalHostReturn();
+    }
 }
 
 pub const PRIVACY_MODE_IMPL: &str = "privacy_mode_impl_macos";

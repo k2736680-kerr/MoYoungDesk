@@ -1092,14 +1092,15 @@ pub fn main_set_option(key: String, value: String) -> hbb_common::anyhow::Result
         if is_allow_tls_fallback {
             hbb_common::tls::reset_tls_cache();
         }
-        set_option(key, value.clone());
+        set_option(key.clone(), value.clone());
         #[cfg(target_os = "android")]
         crate::rendezvous_mediator::RendezvousMediator::restart();
         #[cfg(any(target_os = "android", target_os = "ios"))]
         crate::common::test_rendezvous_server();
     } else {
-        set_option(key, value.clone());
+        set_option(key.clone(), value.clone());
     }
+    crate::privacy_mode::persist_privacy_switch(&key, &value);
     Ok(())
 }
 

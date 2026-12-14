@@ -9,6 +9,7 @@
 #include <map>
 #include <set>
 #include <mutex>
+#include <atomic>
 #include <string>
 
 extern "C" bool CanUseNewApiForScreenCaptureCheck() {
@@ -801,6 +802,153 @@ static bool TurnOffPrivacyModeInternal() {
     return restoreSuccess;
 }
 
+static CFMachPortRef g_presenceTap = NULL;
+static CFRunLoopSourceRef g_presenceSource = NULL;
+static std::atomic<bool> g_localHostReturn{false};
+
+static CGEventRef PresenceTapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *refcon) {
+    (void)proxy;
+    (void)refcon;
+    if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+        if (g_presenceTap) {
+            CGEventTapEnable(g_presenceTap, true);
+        }
+        return event;
+    }
+    int64_t userData = CGEventGetIntegerValueField(event, kCGEventSourceUserData);
+    if (userData == ENIGO_INPUT_EXTRA_VALUE) {
+        return event;
+    }
+    if (type == kCGEventKeyDown || type == kCGEventLeftMouseDown || type == kCGEventRightMouseDown ||
+        type == kCGEventOtherMouseDown || type == kCGEventMouseMoved || type == kCGEventLeftMouseDragged) {
+        if (CGEventGetIntegerValueField(event, kCGEventSourceStateID) == kCGEventSourceStateHIDSystemState) {
+            g_localHostReturn.store(true);
+        }
+    }
+    return event;
+}
+
+extern "C" bool MacStartLocalPresence() {
+    __block bool success = false;
+    void (^setupBlock)(void) = ^{
+        if (g_presenceTap) {
+            success = true;
+            return;
+        }
+        CGEventMask eventMask = (1 << kCGEventKeyDown) | (1 << kCGEventLeftMouseDown) |
+                                (1 << kCGEventRightMouseDown) | (1 << kCGEventOtherMouseDown) |
+                                (1 << kCGEventMouseMoved) | (1 << kCGEventLeftMouseDragged);
+        g_presenceTap = CGEventTapCreate(kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionListenOnly,
+                                         eventMask, PresenceTapCallback, NULL);
+        if (!g_presenceTap) {
+            success = false;
+            return;
+        }
+        g_presenceSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, g_presenceTap, 0);
+        CFRunLoopAddSource(CFRunLoopGetMain(), g_presenceSource, kCFRunLoopCommonModes);
+        CGEventTapEnable(g_presenceTap, true);
+        success = true;
+    };
+    if ([NSThread isMainThread]) {
+        setupBlock();
+    } else {
+        dispatch_sync(dispatch_get_main_queue(), setupBlock);
+    }
+    return success;
+}
+
+extern "C" bool MacTakeLocalHostReturn() {
+    return g_localHostReturn.exchange(false);
+}
+
+extern "C" void MacClearLocalHostReturn() {
+    g_localHostReturn.store(false);
+}
+
+static NSMutableArray *g_privacyWindows = nil;
+
+static void RunOnMainSync(void (^block)(void)) {
+    if ([NSThread isMainThread]) {
+        block();
+    } else {
+        dispatch_sync(dispatch_get_main_queue(), block);
+    }
+}
+
+static void HidePrivacyOverlay(void) {
+    RunOnMainSync(^{
+        for (NSWindow *w in g_privacyWindows) {
+            [w orderOut:nil];
+            [w close];
+        }
+        [g_privacyWindows removeAllObjects];
+        g_privacyWindows = nil;
+    });
+}
+
+static void ShowPrivacyOverlay(void) {
+    RunOnMainSync(^{
+        if (g_privacyWindows.count > 0) {
+            for (NSWindow *w in g_privacyWindows) {
+                [w orderFrontRegardless];
+            }
+            return;
+        }
+        [NSApplication sharedApplication];
+        g_privacyWindows = [NSMutableArray new];
+        for (NSScreen *screen in [NSScreen screens]) {
+            NSRect frame = [screen frame];
+            NSWindow *w = [[NSWindow alloc] initWithContentRect:frame
+                                                      styleMask:NSWindowStyleMaskBorderless
+                                                        backing:NSBackingStoreBuffered
+                                                          defer:NO];
+            [w setLevel:CGShieldingWindowLevel()];
+            [w setOpaque:YES];
+            [w setBackgroundColor:[NSColor blackColor]];
+            [w setSharingType:NSWindowSharingNone];
+            [w setCollectionBehavior:(NSWindowCollectionBehaviorCanJoinAllSpaces |
+                                      NSWindowCollectionBehaviorFullScreenAuxiliary |
+                                      NSWindowCollectionBehaviorStationary)];
+            [w setReleasedWhenClosed:NO];
+            NSTextField *label = [NSTextField labelWithString:@"远程控制中，点击或按键进入共享"];
+            [label setTextColor:[NSColor colorWithWhite:0.82 alpha:1.0]];
+            [label setFont:[NSFont systemFontOfSize:22]];
+            [label setAlignment:NSTextAlignmentCenter];
+            [label setFrame:NSMakeRect(0, frame.size.height / 2.0 - 20, frame.size.width, 40)];
+            [[w contentView] addSubview:label];
+            [w orderFrontRegardless];
+            [g_privacyWindows addObject:w];
+        }
+        NSLog(@"MacPrivacyOverlay: shown %lu windows", (unsigned long)g_privacyWindows.count);
+    });
+}
+
+extern "C" bool MacSessionScreenLocked() {
+    CFDictionaryRef dict = CGSessionCopyCurrentDictionary();
+    if (!dict) {
+        return false;
+    }
+    bool locked = false;
+    CFTypeRef value = CFDictionaryGetValue(dict, CFSTR("CGSSessionScreenIsLocked"));
+    if (value && CFGetTypeID(value) == CFBooleanGetTypeID()) {
+        locked = CFBooleanGetValue((CFBooleanRef)value);
+    } else if (value && CFGetTypeID(value) == CFNumberGetTypeID()) {
+        int n = 0;
+        CFNumberGetValue((CFNumberRef)value, kCFNumberIntType, &n);
+        locked = n != 0;
+    }
+    CFRelease(dict);
+    return locked;
+}
+
+extern "C" int MacPrivacyOverlayCount() {
+    __block int count = 0;
+    RunOnMainSync(^{
+        count = (int)g_privacyWindows.count;
+    });
+    return count;
+}
+
 extern "C" bool MacSetPrivacyMode(bool on) {
     if (!on && ![NSThread isMainThread]) {
         {
@@ -922,6 +1070,7 @@ extern "C" bool MacSetPrivacyMode(bool on) {
         return true;
 
     } else {
+        HidePrivacyOverlay();
         return TurnOffPrivacyModeInternal();
     }
 }

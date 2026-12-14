@@ -1006,6 +1006,18 @@ impl InvokeUiSession for FlutterHandler {
             );
             return;
         }
+        if let Some(kind) = msgtype.strip_prefix("toast-") {
+            self.push_event(
+                "toast",
+                &[
+                    ("type", json!(kind)),
+                    ("text", json!(text)),
+                    ("dur_msec", json!(2500)),
+                ],
+                &[],
+            );
+            return;
+        }
         let has_retry = if retry { "true" } else { "" };
         self.push_event(
             "msgbox",

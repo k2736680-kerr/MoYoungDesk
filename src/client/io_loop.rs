@@ -2556,8 +2556,13 @@ impl<T: InvokeUiSession> Remote<T> {
                         log::warn!("Message box ignore link {} for security", &link);
                         link = "".to_string();
                     }
+                    let msgtype = if msgbox.title == "MoYoungDesk" && msgbox.msgtype == "custom-nocancel" {
+                        "toast-info"
+                    } else {
+                        &msgbox.msgtype
+                    };
                     self.handler
-                        .msgbox(&msgbox.msgtype, &msgbox.title, &msgbox.text, &link);
+                        .msgbox(msgtype, &msgbox.title, &msgbox.text, &link);
                 }
                 Some(message::Union::VoiceCallRequest(request)) => {
                     if request.is_connect {
@@ -2759,12 +2764,20 @@ impl<T: InvokeUiSession> Remote<T> {
             }
             back_notification::PrivacyModeState::PrvOnSucceeded => {
                 self.handler
-                    .msgbox("custom-nocancel", "Privacy mode", "Enter privacy mode", "");
+                    .msgbox("toast-info", "Privacy mode", "已开启隐私屏", "");
                 self.update_privacy_mode(impl_key, true);
             }
             back_notification::PrivacyModeState::PrvOnFailedDenied => {
-                self.handler
-                    .msgbox("custom-error", "Privacy mode", "Peer denied", "");
+                self.handler.msgbox(
+                    "toast-error",
+                    "Privacy mode",
+                    if details.is_empty() {
+                        "Peer denied"
+                    } else {
+                        &details
+                    },
+                    "",
+                );
                 self.update_privacy_mode(impl_key, false);
             }
             back_notification::PrivacyModeState::PrvOnFailedPlugin
@@ -2783,7 +2796,7 @@ impl<T: InvokeUiSession> Remote<T> {
             }
             back_notification::PrivacyModeState::PrvOffSucceeded => {
                 self.handler
-                    .msgbox("custom-nocancel", "Privacy mode", "Exit privacy mode", "");
+                    .msgbox("toast-info", "Privacy mode", "已关闭隐私屏", "");
                 self.update_privacy_mode(impl_key, false);
             }
             back_notification::PrivacyModeState::PrvOffByPeer => {

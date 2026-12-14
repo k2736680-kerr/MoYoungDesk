@@ -416,9 +416,33 @@ pub struct Connection<'a> {
         String,
         hbb_common::tokio::sync::oneshot::Receiver<ResultType<Option<u32>>>,
     )>,
-    /// MO YOUNG: once force-secure-privacy has entered privacy (or locked), stop retrying.
+    /// MO YOUNG scenario privacy: initial auto/prompt handling finished (or Shared chosen).
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     force_secure_privacy_done: bool,
+    /// MO YOUNG: "shared" | "privacy" | "" (inactive).
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    scenario_mode: String,
+    /// MO YOUNG: privacy was entered while host locked/unattended (watch for OS unlock).
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    scenario_privacy_from_unattended: bool,
+    /// MO YOUNG: host was locked/unattended at connect — re-LockWorkStation on disconnect.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    scenario_relock_on_disconnect: bool,
+    /// MO YOUNG: after remote unlock, keep retrying privacy until it sticks or host returns.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    scenario_need_privacy_reengage: bool,
+    /// MO YOUNG: controller asked for privacy; waiting for local Allow.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    scenario_pending_privacy_allow: bool,
+    /// MO YOUNG: host was locked when the session was accepted.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    scenario_locked_at_connect: bool,
+    /// MO YOUNG: host was ACTIVE when the session was accepted.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    scenario_active_at_connect: bool,
+    /// MO YOUNG: host was away (locked, login, screensaver, or idle) at connect.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    scenario_away_at_connect: bool,
     control_permissions: Option<ControlPermissions>,
     last_test_delay: Option<Instant>,
     network_delay: u32,
@@ -661,6 +685,22 @@ impl Connection<'_> {
             privacy_preparation: None,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             force_secure_privacy_done: false,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            scenario_mode: String::new(),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            scenario_privacy_from_unattended: false,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            scenario_relock_on_disconnect: false,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            scenario_need_privacy_reengage: false,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            scenario_pending_privacy_allow: false,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            scenario_locked_at_connect: false,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            scenario_active_at_connect: false,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            scenario_away_at_connect: false,
             control_permissions,
             last_test_delay: None,
             network_delay: 0,
@@ -774,6 +814,8 @@ impl Connection<'_> {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         std::thread::spawn(move || Self::handle_input(_rx_input, tx_cloned));
         let mut second_timer = crate::rustdesk_interval(time::interval(Duration::from_secs(1)));
+        let mut privacy_timer =
+            crate::rustdesk_interval(time::interval(Duration::from_millis(250)));
 
         #[cfg(feature = "unix-file-copy-paste")]
         let rx_clip_holder;
@@ -866,6 +908,59 @@ impl Connection<'_> {
                         }
                         ipc::Data::SwitchPermission{name, enabled} => {
                             log::info!("Change permission {} -> {}", name, enabled);
+                            // MO YOUNG scenario privacy choices from Flutter CM.
+                            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                            if &name == "scenario-privacy" {
+                                if enabled {
+                                    conn.scenario_enter_privacy(false).await;
+                                } else {
+                                    if conn.scenario_pending_privacy_allow {
+                                        conn.scenario_pending_privacy_allow = false;
+                                        let impl_key = privacy_mode::get_cur_impl_key()
+                                            .unwrap_or_default();
+                                        conn.send(crate::common::make_privacy_mode_msg_with_details(
+                                            back_notification::PrivacyModeState::PrvOnFailedDenied,
+                                            "本机拒绝了隐私屏".to_owned(),
+                                            impl_key,
+                                        ))
+                                        .await;
+                                        conn.notify_peer_scenario("本机拒绝了隐私屏").await;
+                                        privacy_mode::log_privacy_decision(
+                                            "ACTIVE",
+                                            0,
+                                            false,
+                                            "deny-privacy",
+                                        );
+                                    }
+                                    conn.scenario_enter_shared().await;
+                                }
+                                continue;
+                            }
+                            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                            if (&name == "scenario-end" || &name == "scenario-reject") && enabled {
+                                conn.send_close_reason_no_retry("").await;
+                                conn.on_close("scenario end session", true).await;
+                                break;
+                            }
+                            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                            if &name == "scenario-allow-privacy" && enabled {
+                                conn.scenario_pending_privacy_allow = false;
+                                let signals = privacy_mode::current_host_signals();
+                                let state = privacy_mode::scenario_decision::classify_host(signals);
+                                let action = privacy_mode::scenario_decision::decide_privacy(
+                                    state,
+                                    privacy_mode::scenario_decision::PrivacyEvent::HostAllowPrivacy,
+                                    conn.scenario_locked_at_connect,
+                                );
+                                privacy_mode::log_privacy_decision(
+                                    state.as_str(),
+                                    signals.idle_secs,
+                                    signals.locked,
+                                    action.as_str(),
+                                );
+                                conn.scenario_enter_privacy(false).await;
+                                continue;
+                            }
                             // Android broadcasts these to every connection; only remote sessions use them.
                             if (&name == "keyboard" || &name == "clipboard") && !conn.is_remote() {
                                 continue;
@@ -1255,16 +1350,83 @@ impl Connection<'_> {
                         _ => {}
                     }
                 }
+                _ = privacy_timer.tick() => {
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    {
+                        if conn.scenario_pending_privacy_allow {
+                            if let Some(allowed) =
+                                privacy_mode::take_privacy_consent(conn.inner.id())
+                            {
+                                conn.scenario_pending_privacy_allow = false;
+                                if allowed {
+                                    privacy_mode::log_privacy_decision(
+                                        "ACTIVE",
+                                        0,
+                                        false,
+                                        "consent-allow",
+                                    );
+                                    conn.scenario_enter_privacy(false).await;
+                                } else {
+                                    privacy_mode::log_privacy_decision(
+                                        "ACTIVE",
+                                        0,
+                                        false,
+                                        "consent-deny",
+                                    );
+                                    conn.notify_peer_scenario("本机拒绝了隐私屏").await;
+                                    conn.scenario_enter_shared().await;
+                                }
+                            }
+                        }
+                        if conn.scenario_mode == "privacy" || conn.scenario_locked_at_connect {
+                            conn.maybe_handle_scenario_after_unlock().await;
+                        }
+                    }
+                }
                 _ = second_timer.tick() => {
                     #[cfg(windows)]
                     conn.portable_check();
                     #[cfg(windows)]
                     if let Some((impl_key, _)) = conn.privacy_preparation.as_ref() {
                         let impl_key = impl_key.clone();
-                        conn.turn_on_privacy(impl_key).await;
+                        conn.turn_on_privacy(impl_key.clone()).await;
+                        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                        if conn.scenario_mode == "privacy" && conn.privacy_preparation.is_none()
+                        {
+                            if privacy_mode::is_in_privacy_mode() {
+                                conn.scenario_need_privacy_reengage = false;
+                                if conn.scenario_privacy_from_unattended
+                                    && !conn.scenario_active_at_connect
+                                {
+                                    conn.apply_scenario_os_lock().await;
+                                }
+                            } else if impl_key
+                                == privacy_mode::PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY
+                            {
+                                // Async Mode 2 prep failed → Mode 1, then lock only if AWAY.
+                                let m1 = privacy_mode::mode1_privacy_impl();
+                                if !m1.is_empty() {
+                                    log::warn!(
+                                        "#{} scenario-privacy: Mode 2 prep failed → Mode 1",
+                                        conn.inner.id()
+                                    );
+                                    conn.turn_on_privacy(m1).await;
+                                }
+                                if privacy_mode::is_in_privacy_mode() {
+                                    conn.scenario_need_privacy_reengage = false;
+                                }
+                                if conn.scenario_privacy_from_unattended
+                                    && !conn.scenario_active_at_connect
+                                {
+                                    conn.apply_scenario_os_lock().await;
+                                }
+                            }
+                        }
                     }
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                    conn.maybe_apply_force_secure_privacy().await;
+                    conn.maybe_apply_scenario_privacy_policy().await;
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    conn.maybe_handle_scenario_after_unlock().await;
                     raii::AuthedConnID::check_wake_lock_on_setting_changed();
                     if let Some((instant, minute)) = conn.auto_disconnect_timer.as_ref() {
                         if instant.elapsed().as_secs() > minute * 60 {
@@ -2330,7 +2492,7 @@ impl Connection<'_> {
         // MO YOUNG: ToDesk-like auto privacy/lock as soon as remote desktop is authed.
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if sub_service {
-            self.maybe_apply_force_secure_privacy().await;
+            self.maybe_apply_scenario_privacy_policy().await;
         }
         if let Some((dir, show_hidden)) = self.file_transfer.clone() {
             self.keyboard = false;
@@ -3171,6 +3333,13 @@ impl Connection<'_> {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             if !should_use_terminal_os_login_scope(self.terminal, &lr.os_login.username) {
                 self.try_start_cm_ipc();
+            }
+
+            // Sample the lock before password auth. Password connect unlocks the
+            // desktop, so a later sample sees ACTIVE and never blanks or re-locks.
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            if self.is_remote() && !self.force_secure_privacy_done {
+                self.capture_scenario_lock_before_auth();
             }
 
             // https://github.com/rustdesk/rustdesk-server-pro/discussions/646
@@ -5000,6 +5169,59 @@ impl Connection<'_> {
     }
 
     async fn toggle_privacy_mode(&mut self, t: TogglePrivacyMode) {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let signals = privacy_mode::current_host_signals();
+            let state = privacy_mode::scenario_decision::classify_host(signals);
+            if t.on {
+                if !privacy_mode::allow_controller_privacy() {
+                    privacy_mode::log_privacy_decision(
+                        state.as_str(),
+                        signals.idle_secs,
+                        signals.locked,
+                        "reject-privacy-disabled",
+                    );
+                    self.send(crate::common::make_privacy_mode_msg_with_details(
+                        back_notification::PrivacyModeState::PrvOnFailedDenied,
+                        "被控端已关闭「允许控制端开启隐私屏」".to_owned(),
+                        t.impl_key.clone(),
+                    ))
+                    .await;
+                    return;
+                }
+                let action = privacy_mode::scenario_decision::decide_privacy(
+                    state,
+                    privacy_mode::scenario_decision::PrivacyEvent::ControllerPrivacyOn,
+                    self.scenario_locked_at_connect,
+                );
+                privacy_mode::log_privacy_decision(
+                    state.as_str(),
+                    signals.idle_secs,
+                    signals.locked,
+                    action.as_str(),
+                );
+                if action == privacy_mode::scenario_decision::PrivacyAction::EnterPrivacy {
+                    self.scenario_enter_privacy(state == privacy_mode::scenario_decision::HostState::Away)
+                        .await;
+                    return;
+                }
+            } else {
+                let action = privacy_mode::scenario_decision::decide_privacy(
+                    state,
+                    privacy_mode::scenario_decision::PrivacyEvent::ControllerPrivacyOff,
+                    self.scenario_locked_at_connect,
+                );
+                privacy_mode::log_privacy_decision(
+                    state.as_str(),
+                    signals.idle_secs,
+                    signals.locked,
+                    action.as_str(),
+                );
+                // Restore the display. Do not lock.
+                self.scenario_enter_shared().await;
+                return;
+            }
+        }
         if t.on {
             self.turn_on_privacy(t.impl_key).await;
         } else {
@@ -5007,14 +5229,73 @@ impl Connection<'_> {
         }
     }
 
-    /// MO YOUNG: after remote auth, enter Mode 2 (or platform privacy) then OS-lock.
-    /// Idempotent; Windows Mode 2 prep may span ticks via `privacy_preparation`.
+    /// Push Allow/Deny onto the logged-in desktop UI. The CM card minimizes
+    /// and is not the dialog the user sees.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    async fn maybe_apply_force_secure_privacy(&mut self) {
+    fn raise_privacy_consent_on_desktop(&self) {
+        let who = if self.lr.my_name.is_empty() {
+            self.lr.my_id.clone()
+        } else {
+            self.lr.my_name.clone()
+        };
+        let event = serde_json::json!({
+            "name": "privacy_consent",
+            "conn": self.inner.id(),
+            "who": who,
+        })
+        .to_string();
+        #[cfg(feature = "flutter")]
+        {
+            let _ = crate::flutter::push_global_event(crate::flutter::APP_TYPE_MAIN, event.clone());
+            let _ = crate::flutter::push_global_event(crate::flutter::APP_TYPE_CM, event);
+        }
+        privacy_mode::note_privacy_consent_ui(self.inner.id(), "requested");
+        #[cfg(target_os = "macos")]
+        {
+            // Logged-in UI, not the server process. osascript is the system
+            // dialog; the Flutter window is the in-app Allow/Deny.
+            let _ = std::process::Command::new("osascript")
+                .args([
+                    "-e",
+                    "tell application \"System Events\" to set frontmost of first process whose unix id is (do shell script \"pgrep -n -f 'MoYoungDesk.app/Contents/MacOS/MoYoungDesk$' || true\") to true",
+                ])
+                .spawn();
+        }
+    }
+
+    /// Remember lock / login / nobody before password auth can unlock the desktop.
+    /// Disconnect re-locks from this sample even if blackout never succeeded.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn capture_scenario_lock_before_auth(&mut self) {
+        if self.scenario_locked_at_connect || self.scenario_away_at_connect {
+            return;
+        }
+        let signals = privacy_mode::current_host_signals();
+        let state = privacy_mode::scenario_decision::classify_host(signals);
+        // Idle-only away is not a lock. Relock only when the screen, the login
+        // window, or nobody's desktop was up before the password.
+        let locked = signals.locked || signals.login_window || !signals.console_user_desktop;
+        if locked {
+            self.scenario_locked_at_connect = true;
+            self.scenario_away_at_connect = true;
+        }
+        privacy_mode::log_privacy_decision(
+            state.as_str(),
+            signals.idle_secs,
+            self.scenario_locked_at_connect,
+            "connect-sample",
+        );
+    }
+
+    /// MO YOUNG scenario privacy policy after remote auth.
+    /// Attended → Shared/Privacy prompt (default Shared + control bar).
+    /// Unattended/locked → auto privacy + OS lock.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    async fn maybe_apply_scenario_privacy_policy(&mut self) {
         if self.force_secure_privacy_done {
             return;
         }
-        if !privacy_mode::is_force_secure_privacy_enabled() {
+        if !privacy_mode::is_scenario_privacy_policy_enabled() {
             self.force_secure_privacy_done = true;
             return;
         }
@@ -5022,78 +5303,331 @@ impl Connection<'_> {
             return;
         }
 
-        // No privacy impl (e.g. Linux): still lock so the local console needs a password.
-        if !privacy_mode::is_privacy_mode_supported() || !self.privacy_mode {
-            log::info!(
-                "#{} force-secure-privacy: locking without privacy mode (supported={}, permission={})",
-                self.inner.id(),
-                privacy_mode::is_privacy_mode_supported(),
-                self.privacy_mode
-            );
-            self.apply_force_secure_os_lock().await;
-            self.force_secure_privacy_done = true;
-            return;
+        privacy_mode::migrate_stale_privacy_options();
+        // Password connect may already have unlocked the desktop. Keep the
+        // pre-auth lock sample when it saw one; otherwise sample now.
+        if !self.scenario_locked_at_connect {
+            self.capture_scenario_lock_before_auth();
         }
+        let signals = privacy_mode::current_host_signals();
+        let state = privacy_mode::scenario_decision::classify_host(signals);
+        let password_auth = password::approve_mode() != ApproveMode::Click;
+        let locked_at_connect = self.scenario_locked_at_connect;
+        let action = privacy_mode::scenario_decision::decide_privacy(
+            state,
+            privacy_mode::scenario_decision::PrivacyEvent::Connect { password_auth },
+            locked_at_connect,
+        );
+        privacy_mode::log_privacy_decision(
+            state.as_str(),
+            signals.idle_secs,
+            locked_at_connect,
+            action.as_str(),
+        );
+        // Do not clear a pre-auth lock sample with the post-unlock reading.
+        // Idle-only away is not a lock and must not force a disconnect re-lock.
+        if signals.locked || signals.login_window || !signals.console_user_desktop {
+            self.scenario_locked_at_connect = true;
+            self.scenario_away_at_connect = true;
+        }
+        // ACTIVE only when the session did not start locked or away. A password
+        // unlock must not look like an attended connect.
+        self.scenario_active_at_connect = state
+            == privacy_mode::scenario_decision::HostState::Active
+            && !self.scenario_locked_at_connect
+            && !self.scenario_away_at_connect;
+        let action = if action == privacy_mode::scenario_decision::PrivacyAction::AutoPrivacy
+            && !privacy_mode::auto_privacy_when_away()
+        {
+            privacy_mode::log_privacy_decision(
+                state.as_str(),
+                signals.idle_secs,
+                signals.locked,
+                "auto-privacy-off",
+            );
+            privacy_mode::scenario_decision::PrivacyAction::SharedPrompt
+        } else {
+            action
+        };
 
-        let impl_key = privacy_mode::preferred_secure_privacy_impl();
-        if impl_key.is_empty() {
-            log::warn!(
-                "#{} force-secure-privacy: no privacy impl available; locking only",
+        if action == privacy_mode::scenario_decision::PrivacyAction::AutoPrivacy {
+            log::info!(
+                "#{} scenario-privacy: host unattended → auto privacy + lock",
                 self.inner.id()
             );
-            self.apply_force_secure_os_lock().await;
+            self.scenario_privacy_from_unattended = true;
+            self.scenario_enter_privacy(true).await;
             self.force_secure_privacy_done = true;
             return;
         }
 
-        if privacy_mode::is_in_privacy_mode()
-            && privacy_mode::get_privacy_mode_conn_id() == Some(self.inner.id())
-        {
-            self.apply_force_secure_os_lock().await;
-            self.force_secure_privacy_done = true;
-            return;
-        }
-
+        // ACTIVE (or locally accepted): Shared, prompt, never auto privacy, never lock.
         log::info!(
-            "#{} force-secure-privacy: turning on privacy impl={}",
-            self.inner.id(),
-            impl_key
-        );
-        self.turn_on_privacy(impl_key).await;
-
-        // Mode 2 prep may still be pending; second_timer will retry.
-        #[cfg(windows)]
-        if self.privacy_preparation.is_some() {
-            return;
-        }
-
-        if privacy_mode::is_in_privacy_mode()
-            && privacy_mode::get_privacy_mode_conn_id() == Some(self.inner.id())
-        {
-            self.apply_force_secure_os_lock().await;
-            self.force_secure_privacy_done = true;
-            return;
-        }
-
-        // Privacy turn-on failed (unsupported Mode 2, portable host, etc.): still OS-lock.
-        log::warn!(
-            "#{} force-secure-privacy: privacy turn-on did not stick; locking anyway",
+            "#{} scenario-privacy: host attended → Shared + prompt",
             self.inner.id()
         );
-        self.apply_force_secure_os_lock().await;
+        self.scenario_enter_shared().await;
+        self.send_to_cm(ipc::Data::ScenarioUi {
+            prompt: true,
+            control_bar: true,
+            mode: "shared".to_owned(),
+            privacy_request: false,
+        });
         self.force_secure_privacy_done = true;
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    async fn apply_force_secure_os_lock(&mut self) {
-        // macOS: gamma privacy conflicts with the secure desktop; drop it before lock.
-        #[cfg(target_os = "macos")]
-        privacy_mode::macos::turn_off_before_lock(self.inner.id());
+    async fn scenario_enter_shared(&mut self) {
+        self.scenario_mode = "shared".to_owned();
+        self.scenario_pending_privacy_allow = false;
+        // Leave privacy if active, keep remote connected.
+        if privacy_mode::is_in_privacy_mode()
+            && privacy_mode::get_privacy_mode_conn_id() == Some(self.inner.id())
+        {
+            #[cfg(target_os = "macos")]
+            privacy_mode::macos::turn_off_before_lock(self.inner.id());
+            let impl_key = privacy_mode::get_cur_impl_key().unwrap_or_default();
+            let _ = privacy_mode::turn_off_privacy(self.inner.id(), None);
+            let msg_out = crate::common::make_privacy_mode_msg(
+                back_notification::PrivacyModeState::PrvOffSucceeded,
+                impl_key,
+            );
+            self.send(msg_out).await;
+        }
+        self.send_to_cm(ipc::Data::ScenarioUi {
+            prompt: false,
+            control_bar: true,
+            mode: "shared".to_owned(),
+            privacy_request: false,
+        });
+    }
+
+    /// Enter privacy (Mode 2 preferred, Mode 1 fallback) + OS lock.
+    /// `from_unattended` → re-lock on disconnect; Shared only on *local* host return.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    async fn scenario_enter_privacy(&mut self, from_unattended: bool) {
+        self.scenario_mode = "privacy".to_owned();
+        let state = privacy_mode::current_host_state();
+        // ACTIVE never auto-locks. A stale force flag cannot lock an active host.
+        // A session that started locked stays unattended after the password unlocks it.
+        let unattended = from_unattended
+            && !self.scenario_active_at_connect
+            && (state == privacy_mode::scenario_decision::HostState::Away
+                || self.scenario_locked_at_connect
+                || self.scenario_away_at_connect);
+        self.scenario_privacy_from_unattended = unattended;
+        // Relock follows the pre-auth lock sample, not whether blackout succeeded.
+        if self.scenario_locked_at_connect {
+            self.scenario_relock_on_disconnect = true;
+        }
+        self.scenario_need_privacy_reengage = true;
+        #[cfg(any(windows, target_os = "macos"))]
+        privacy_mode::clear_local_host_return();
+        #[cfg(any(windows, target_os = "macos"))]
+        privacy_mode::start_local_presence();
+        self.send_to_cm(ipc::Data::ScenarioUi {
+            prompt: false,
+            control_bar: true,
+            mode: "privacy".to_owned(),
+            privacy_request: false,
+        });
         log::info!(
-            "#{} force-secure-privacy: locking workstation",
+            "#{} scenario-privacy: host hint 远程控制中，点击或按键进入共享",
             self.inner.id()
         );
+
+        self.scenario_turn_on_privacy_with_fallback().await;
+
+        #[cfg(windows)]
+        if self.privacy_preparation.is_some() {
+            // Finish prep on next tick; lock only if this was an AWAY entry.
+            return;
+        }
+
+        // Lock only an away session that was not already locked, so the
+        // controller can enter the OS password. A password connect that just
+        // unlocked a locked session stays unlocked and is blanked instead;
+        // disconnect re-locks from the pre-auth sample.
+        if unattended
+            && !self.scenario_locked_at_connect
+            && !privacy_mode::current_host_signals().locked
+        {
+            self.apply_scenario_os_lock().await;
+        }
+    }
+
+    /// Try preferred Mode 2; on failure fall back to Mode 1 (never silent no-op).
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    async fn scenario_turn_on_privacy_with_fallback(&mut self) {
+        if !(privacy_mode::is_privacy_mode_supported() && self.privacy_mode) {
+            log::warn!(
+                "#{} scenario-privacy: privacy unsupported or permission off",
+                self.inner.id()
+            );
+            return;
+        }
+        if privacy_mode::is_in_privacy_mode()
+            && privacy_mode::get_privacy_mode_conn_id() == Some(self.inner.id())
+        {
+            self.scenario_need_privacy_reengage = false;
+            return;
+        }
+        let impl_key = privacy_mode::preferred_secure_privacy_impl();
+        if impl_key.is_empty() {
+            log::warn!(
+                "#{} scenario-privacy: no privacy impl available (OS lock only)",
+                self.inner.id()
+            );
+            return;
+        }
+        log::info!(
+            "#{} scenario-privacy: turning on privacy impl={}",
+            self.inner.id(),
+            impl_key
+        );
+        self.turn_on_privacy(impl_key.clone()).await;
+
+        #[cfg(windows)]
+        {
+            if self.privacy_preparation.is_some() {
+                return;
+            }
+            if privacy_mode::is_in_privacy_mode()
+                && privacy_mode::get_privacy_mode_conn_id() == Some(self.inner.id())
+            {
+                self.scenario_need_privacy_reengage = false;
+                return;
+            }
+            if impl_key == privacy_mode::PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY {
+                let m1 = privacy_mode::mode1_privacy_impl();
+                if !m1.is_empty() {
+                    log::warn!(
+                        "#{} scenario-privacy: Mode 2 failed → falling back to Mode 1 ({})",
+                        self.inner.id(),
+                        m1
+                    );
+                    self.turn_on_privacy(m1).await;
+                }
+            }
+            if privacy_mode::is_in_privacy_mode()
+                && privacy_mode::get_privacy_mode_conn_id() == Some(self.inner.id())
+            {
+                self.scenario_need_privacy_reengage = false;
+            } else {
+                log::error!(
+                    "#{} scenario-privacy: privacy turn-on failed; will retry after unlock",
+                    self.inner.id()
+                );
+                self.scenario_need_privacy_reengage = true;
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            if privacy_mode::is_in_privacy_mode() {
+                self.scenario_need_privacy_reengage = false;
+            }
+        }
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    async fn apply_scenario_os_lock(&mut self) {
+        // Presence hook so lock UI accepts keys, but we can tell local vs remote unlock.
+        #[cfg(windows)]
+        privacy_mode::unhook_input_before_lock();
+        #[cfg(target_os = "macos")]
+        privacy_mode::macos::turn_off_before_lock(self.inner.id());
+        log::info!("#{} scenario-privacy: locking workstation", self.inner.id());
         lock_screen().await;
+    }
+
+    /// After unlock during privacy:
+    /// - Local host input → Shared + toast (real “主机已返回”).
+    /// - Remote-typed unlock → re-engage privacy on user desktop (no Shared toast).
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    async fn maybe_handle_scenario_after_unlock(&mut self) {
+        if !privacy_mode::is_scenario_privacy_policy_enabled() {
+            return;
+        }
+        if !self.is_authed_remote_conn() {
+            return;
+        }
+        // A password connect that started locked is Shared until the desktop
+        // unlocks. Re-blank then, but only when auto privacy is on. The switch
+        // off must stay Shared and must not lock.
+        let started_locked = self.scenario_locked_at_connect;
+        let reblank_shared = started_locked
+            && self.scenario_mode == "shared"
+            && privacy_mode::auto_privacy_when_away();
+        if self.scenario_mode != "privacy" && !reblank_shared {
+            return;
+        }
+        let still_locked = crate::platform::is_locked() || crate::platform::is_prelogin();
+        #[cfg(windows)]
+        let still_locked = still_locked || crate::platform::is_logon_ui().unwrap_or(false);
+        if still_locked {
+            return;
+        }
+
+        // The lock sample itself is a local event. Do not treat it as the host
+        // returning, or a locked connect would stay Shared after unlock.
+        #[cfg(any(windows, target_os = "macos"))]
+        if !reblank_shared && privacy_mode::take_local_host_return() {
+            let signals = privacy_mode::current_host_signals();
+            let state = privacy_mode::scenario_decision::classify_host(signals);
+            let action = privacy_mode::scenario_decision::decide_privacy(
+                state,
+                privacy_mode::scenario_decision::PrivacyEvent::HostLocalReturn,
+                self.scenario_locked_at_connect,
+            );
+            privacy_mode::log_privacy_decision(
+                state.as_str(),
+                signals.idle_secs,
+                signals.locked,
+                action.as_str(),
+            );
+            log::info!(
+                "#{} scenario-privacy: local host input → Shared (keep remote)",
+                self.inner.id()
+            );
+            self.scenario_privacy_from_unattended = false;
+            self.scenario_need_privacy_reengage = false;
+            self.scenario_enter_shared().await;
+            self.notify_peer_scenario("主机已返回，已切换为共享模式")
+                .await;
+            return;
+        }
+
+        if self.scenario_need_privacy_reengage
+            || !privacy_mode::is_in_privacy_mode()
+            || reblank_shared
+        {
+            log::info!(
+                "#{} scenario-privacy: desktop unlocked without local host → re-engage privacy",
+                self.inner.id()
+            );
+            privacy_mode::log_privacy_decision(
+                "AWAY",
+                0,
+                self.scenario_locked_at_connect,
+                "reblank-after-unlock",
+            );
+            // Keep the pre-auth lock sample so disconnect still re-locks.
+            self.scenario_enter_privacy(true).await;
+        }
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    async fn notify_peer_scenario(&mut self, text: &str) {
+        let res = MessageBox {
+            msgtype: "custom-nocancel".into(),
+            title: "MoYoungDesk".into(),
+            text: text.into(),
+            link: "".into(),
+            ..Default::default()
+        };
+        let mut msg_out = Message::new();
+        msg_out.set_message_box(res);
+        self.send(msg_out).await;
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -5349,10 +5883,14 @@ impl Connection<'_> {
                 if self.keyboard {
                     match q {
                         BoolOption::Yes => {
-                            self.turn_on_privacy("".to_owned()).await;
+                            let mut toggle = TogglePrivacyMode::new();
+                            toggle.on = true;
+                            self.toggle_privacy_mode(toggle).await;
                         }
                         BoolOption::No => {
-                            self.turn_off_privacy("".to_owned()).await;
+                            let mut toggle = TogglePrivacyMode::new();
+                            toggle.on = false;
+                            self.toggle_privacy_mode(toggle).await;
                         }
                         _ => {}
                     }
@@ -5661,24 +6199,92 @@ impl Connection<'_> {
         crate::audio_service::set_voice_call_input_device(None, true);
         log::info!("#{} Connection closed: {}", self.inner.id(), reason);
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        let force_secure = privacy_mode::is_force_secure_privacy_enabled()
-            && self.is_authed_remote_conn()
-            && !raii::AuthedConnID::session_reconnected(self.inner.id(), &self.session_key());
-        // MO YOUNG: under force-secure-privacy, always restore displays then leave OS locked.
-        // Never unlock; never leave Mode 2 physical displays permanently disabled.
+        let session_alive =
+            !raii::AuthedConnID::session_reconnected(self.inner.id(), &self.session_key());
+        // Idle-only away is not a lock. Re-lock only a session that started locked.
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        if force_secure {
+        let started_locked = self.scenario_locked_at_connect;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let scenario_privacy = privacy_mode::is_scenario_privacy_policy_enabled()
+            && self.is_authed_remote_conn()
+            && (self.scenario_mode == "privacy"
+                || self.scenario_relock_on_disconnect
+                || started_locked)
+            && session_alive;
+        // MO YOUNG: restore displays; re-lock if session started from locked/unattended.
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        log::info!(
+            "#{} scenario-privacy: close mode={} away_at_connect={} locked_at_connect={} active_at_connect={} lock_after_session_end={} lock_flag={}",
+            self.inner.id(),
+            self.scenario_mode,
+            self.scenario_away_at_connect,
+            self.scenario_locked_at_connect,
+            self.scenario_active_at_connect,
+            self.lock_after_session_end,
+            lock
+        );
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if scenario_privacy
+            || self.scenario_away_at_connect
+            || self.scenario_locked_at_connect
+            || self.lock_after_session_end
+            || self.is_authed_remote_conn()
+        {
             privacy_mode::restore_privacy_keep_locked(self.inner.id());
-            if self.keyboard {
+            if privacy_mode::is_in_privacy_mode() {
+                let _ = privacy_mode::turn_off_privacy(self.inner.id(), None);
+            }
+            // Relock from the pre-auth lock sample, even if blackout never succeeded.
+            let relock_away = started_locked && privacy_mode::lock_after_disconnect();
+            let relock_option = self.lock_after_session_end;
+            let action = if relock_away {
+                "restore-and-relock"
+            } else if relock_option {
+                "restore-and-lock-after-session-end"
+            } else {
+                "restore-no-lock"
+            };
+            privacy_mode::log_privacy_decision(
+                if self.scenario_active_at_connect {
+                    "ACTIVE"
+                } else {
+                    "AWAY"
+                },
+                0,
+                self.scenario_locked_at_connect,
+                action,
+            );
+            if (relock_away || (lock && relock_option)) && self.keyboard && session_alive {
+                #[cfg(windows)]
+                {
+                    let _ = privacy_mode::win_input_unhook_quiet();
+                }
+                #[cfg(target_os = "macos")]
+                privacy_mode::macos::turn_off_before_lock(self.inner.id());
+                log::info!(
+                    "#{} scenario-privacy: disconnect → lock ({})",
+                    self.inner.id(),
+                    action
+                );
                 lock_screen().await;
             }
         } else if lock
             && self.lock_after_session_end
             && self.keyboard
-            && !raii::AuthedConnID::session_reconnected(self.inner.id(), &self.session_key())
+            && session_alive
         {
             #[cfg(target_os = "macos")]
             privacy_mode::macos::turn_off_before_lock(self.inner.id());
+            privacy_mode::log_privacy_decision(
+                if self.scenario_active_at_connect {
+                    "ACTIVE"
+                } else {
+                    "AWAY"
+                },
+                0,
+                self.scenario_locked_at_connect,
+                "lock-after-session-end",
+            );
             lock_screen().await;
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]

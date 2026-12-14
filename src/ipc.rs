@@ -430,6 +430,13 @@ pub enum Data {
     StartVoiceCall,
     VoiceCallResponse(bool),
     CloseVoiceCall(String),
+    /// MO YOUNG: push scenario privacy UI state to CM/Flutter.
+    ScenarioUi {
+        prompt: bool,
+        control_bar: bool,
+        mode: String,
+        privacy_request: bool,
+    },
     #[cfg(windows)]
     SyncWinCpuUsage(Option<f64>),
     FileTransferLog((String, String)),

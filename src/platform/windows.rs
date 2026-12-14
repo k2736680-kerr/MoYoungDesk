@@ -1266,6 +1266,28 @@ pub fn is_locked() -> bool {
     is_session_locked_flag(session_id) == Some(true)
 }
 
+pub fn is_screensaver() -> bool {
+    extern "system" {
+        fn SystemParametersInfoW(
+            ui_action: u32,
+            ui_param: u32,
+            pv_param: *mut i32,
+            f_win_ini: u32,
+        ) -> i32;
+    }
+    const SPI_GETSCREENSAVERRUNNING: u32 = 0x0072;
+    let mut running: i32 = 0;
+    unsafe {
+        SystemParametersInfoW(SPI_GETSCREENSAVERRUNNING, 0, &mut running, 0);
+    }
+    running != 0
+}
+
+/// Interactive session is on the signed-in user desktop.
+pub fn console_session_on_user_desktop() -> bool {
+    !is_prelogin() && !is_logon_ui().unwrap_or(false)
+}
+
 #[inline]
 pub fn is_logon_ui() -> ResultType<bool> {
     let Some(current_sid) = get_current_process_session_id() else {
@@ -1329,6 +1351,31 @@ pub fn lock_screen() {
     }
     unsafe {
         LockWorkStation();
+    }
+}
+
+/// Seconds since last local keyboard/mouse input (GetLastInputInfo).
+pub fn idle_seconds() -> u64 {
+    #[repr(C)]
+    struct LastInputInfo {
+        cb_size: u32,
+        dw_time: u32,
+    }
+    extern "system" {
+        fn GetLastInputInfo(plii: *mut LastInputInfo) -> BOOL;
+        fn GetTickCount() -> u32;
+    }
+    unsafe {
+        let mut lii = LastInputInfo {
+            cb_size: std::mem::size_of::<LastInputInfo>() as u32,
+            dw_time: 0,
+        };
+        if GetLastInputInfo(&mut lii as *mut _) == FALSE {
+            return 0;
+        }
+        let now = GetTickCount();
+        let elapsed_ms = now.wrapping_sub(lii.dw_time);
+        (elapsed_ms / 1000) as u64
     }
 }
 

@@ -878,6 +878,30 @@ pub fn is_locked() -> bool {
     {
         Ok(output) => {
             let output_str = String::from_utf8_lossy(&output.stdout);
+            // IOConsoleLocked is the live console state. CGSSessionScreenIsLocked can
+            // stay set after unlock and must not override an unlocked console.
+            let console_unlocked = output_str.contains("\"IOConsoleLocked\" = No")
+                || output_str.contains("\"IOConsoleLocked\"=No")
+                || output_str.contains("\"IOConsoleLocked\" = false");
+            let session_locked = crate::privacy_mode::macos::session_screen_locked();
+            if frontmost_is_loginwindow() {
+                return true;
+            }
+            // IOConsoleLocked=No means the console is unlocked, except when the
+            // session lock flag is set. A stale flag after unlock is cleared by
+            // the session dictionary, which drops CGSSessionScreenIsLocked.
+            if console_unlocked && !session_locked {
+                return false;
+            }
+            if session_locked {
+                return true;
+            }
+            let console_locked = output_str.contains("\"IOConsoleLocked\" = Yes")
+                || output_str.contains("\"IOConsoleLocked\"=Yes")
+                || output_str.contains("\"IOConsoleLocked\" = true");
+            if console_locked {
+                return true;
+            }
             // Although `"CGSSessionScreenIsLocked"=Yes` was printed on my macOS,
             // I also check `"CGSSessionScreenIsLocked"=true` for better compatibility.
             output_str.contains("\"CGSSessionScreenIsLocked\"=Yes")
@@ -888,6 +912,66 @@ pub fn is_locked() -> bool {
             false
         }
     }
+}
+
+pub fn frontmost_is_loginwindow() -> bool {
+    let front = std::process::Command::new("lsappinfo").arg("front").output();
+    let Ok(front) = front else {
+        return false;
+    };
+    let asn = String::from_utf8_lossy(&front.stdout).trim().to_string();
+    if asn.is_empty() {
+        return false;
+    }
+    let info = std::process::Command::new("lsappinfo")
+        .args(["info", "-only", "name", &asn])
+        .output();
+    let Ok(info) = info else {
+        return false;
+    };
+    String::from_utf8_lossy(&info.stdout)
+        .to_ascii_lowercase()
+        .contains("loginwindow")
+}
+
+pub fn lock_debug() -> String {
+    let ioreg = std::process::Command::new("ioreg")
+        .args(["-n", "Root", "-d1"])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let console = if ioreg.contains("\"IOConsoleLocked\" = Yes")
+        || ioreg.contains("\"IOConsoleLocked\"=Yes")
+    {
+        "Yes"
+    } else if ioreg.contains("\"IOConsoleLocked\" = No") || ioreg.contains("\"IOConsoleLocked\"=No")
+    {
+        "No"
+    } else {
+        "missing"
+    };
+    format!(
+        "console={} session_locked={} front_loginwindow={} locked={}",
+        console,
+        crate::privacy_mode::macos::session_screen_locked(),
+        frontmost_is_loginwindow(),
+        is_locked()
+    )
+}
+
+pub fn is_screensaver() -> bool {
+    std::process::Command::new("pgrep")
+        .args(["-x", "ScreenSaverEngine"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+/// Console is on a logged-in user desktop, not the login window.
+pub fn console_session_on_user_desktop() -> bool {
+    let uid = get_active_userid();
+    !uid.is_empty() && uid != "0"
 }
 
 pub fn is_logon_screen() -> bool {
@@ -914,6 +998,34 @@ pub fn lock_screen() {
     .arg("-suspend")
     .output()
     .ok();
+}
+
+/// Seconds since last local HID input. Best-effort via `ioreg` idle time; 0 on failure.
+pub fn idle_seconds() -> u64 {
+    // HIDIdleTime is nanoseconds since last HID event.
+    let out = std::process::Command::new("ioreg")
+        .args(["-c", "IOHIDSystem", "-d", "4"])
+        .output();
+    let Ok(out) = out else {
+        return 0;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    // Use the most recently active HID device. A stale device idle time must
+    // not mark an otherwise active console as away.
+    let mut min_ns: Option<u64> = None;
+    for line in text.lines() {
+        if let Some(idx) = line.find("HIDIdleTime") {
+            let rest = &line[idx..];
+            if let Some(num) = rest
+                .split_whitespace()
+                .rev()
+                .find_map(|t| t.trim_matches(|c: char| !c.is_ascii_digit()).parse::<u64>().ok())
+            {
+                min_ns = Some(min_ns.map(|m| m.min(num)).unwrap_or(num));
+            }
+        }
+    }
+    min_ns.map(|n| n / 1_000_000_000).unwrap_or(0)
 }
 
 /// Starts the macOS system service IPC listener and the background
