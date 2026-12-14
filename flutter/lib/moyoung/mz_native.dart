@@ -71,6 +71,14 @@ class MzNative {
     } catch (_) {}
   }
 
+  /// 从“最近连接”里删掉一条过期/失效的记录。
+  static Future<void> removeRecent(String id) async {
+    try {
+      await bind.mainRemovePeer(id: id);
+    } catch (_) {}
+    await loadRecent();
+  }
+
   /// 重新生成一次性密码。
   static Future<void> refreshPassword() async {
     try {

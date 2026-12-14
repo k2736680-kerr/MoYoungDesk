@@ -105,6 +105,22 @@ class _MzHomeViewState extends State<MzHomeView> {
     connect(context, raw);
   }
 
+  /// 删掉一条过期/失效的最近连接记录。
+  Future<void> _removeRecent(String id) async {
+    await MzNative.removeRecent(id);
+    if (mounted) setState(() {});
+    showToast('已删除该记录');
+  }
+
+  /// 清空当前显示的最多 5 条记录。
+  Future<void> _clearRecent(List<Peer> peers) async {
+    for (final peer in peers) {
+      await MzNative.removeRecent(peer.id);
+    }
+    if (mounted) setState(() {});
+    showToast('已清空最近连接');
+  }
+
   ({String label, Color color}) _statusChip(MzPalette p) {
     if (_serviceStopped) {
       return (label: '服务未运行', color: p.danger);
@@ -390,40 +406,66 @@ class _MzHomeViewState extends State<MzHomeView> {
             ],
           ),
           const SizedBox(height: 16),
-          Row(
-            children: [
-              Text('最近连接', style: MzType.label(context)),
-              const Spacer(),
-              Text('双击设备行可直接连接', style: MzType.small(context)),
-            ],
-          ),
-          const SizedBox(height: 8),
           ListenableBuilder(
             listenable: MzNative.recentNotifier,
             builder: (context, _) {
               final peers = MzNative.recentPeers;
-              if (peers.isEmpty) {
-                return SizedBox(
-                  height: 118,
-                  child: MzEmpty(
-                    icon: Icons.history_rounded,
-                    title: '还没有连接记录',
-                    hint: '连接成功后会自动出现在这里',
-                  ),
-                );
-              }
               final shown = peers.take(5).toList();
-              final rows = <Widget>[];
-              for (var i = 0; i < shown.length; i++) {
-                if (i > 0) {
-                  rows.add(Divider(color: p.hairline, height: 1));
-                }
-                rows.add(_peerRow(context, shown[i]));
-              }
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: rows,
+                children: [
+                  Row(
+                    children: [
+                      Text('最近连接', style: MzType.label(context)),
+                      const Spacer(),
+                      if (shown.isEmpty)
+                        Text('连接后自动记录', style: MzType.small(context))
+                      else
+                        InkWell(
+                          onTap: () => _clearRecent(shown),
+                          borderRadius: BorderRadius.circular(6),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 3),
+                            child: Row(
+                              children: [
+                                Icon(Icons.delete_sweep_outlined,
+                                    size: 13, color: p.muted),
+                                const SizedBox(width: 4),
+                                Text(
+                                  '清空',
+                                  style: MzType.small(context)
+                                      .copyWith(fontSize: 11.5),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (shown.isEmpty)
+                    SizedBox(
+                      height: 118,
+                      child: MzEmpty(
+                        icon: Icons.history_rounded,
+                        title: '还没有连接记录',
+                        hint: '连接成功后会自动出现在这里',
+                      ),
+                    )
+                  else
+                    ...() {
+                      final rows = <Widget>[];
+                      for (var i = 0; i < shown.length; i++) {
+                        if (i > 0) {
+                          rows.add(Divider(color: p.hairline, height: 1));
+                        }
+                        rows.add(_peerRow(context, shown[i]));
+                      }
+                      return rows;
+                    }(),
+                ],
               );
             },
           ),
@@ -488,6 +530,12 @@ class _MzHomeViewState extends State<MzHomeView> {
             tooltip: '连接',
             size: 28,
             onTap: () => _connect(peer.id),
+          ),
+          MzIconAction(
+            icon: Icons.close_rounded,
+            tooltip: '删除这条记录',
+            size: 28,
+            onTap: () => _removeRecent(peer.id),
           ),
         ],
       ),
