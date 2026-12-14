@@ -4,6 +4,7 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:get/get.dart';
 
 import '../common.dart';
 import '../consts.dart';
@@ -151,6 +152,7 @@ class _MzHomeViewState extends State<MzHomeView> {
                 final wide = c.maxWidth >= 840;
                 final device = _deviceCard(context);
                 final connectCard = _connectCard(context);
+                final cloudCard = _cloudCard(context);
                 if (!wide) {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -158,18 +160,27 @@ class _MzHomeViewState extends State<MzHomeView> {
                       device,
                       const SizedBox(height: 16),
                       connectCard,
+                      const SizedBox(height: 16),
+                      cloudCard,
                     ],
                   );
                 }
-                return IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(flex: 44, child: device),
-                      const SizedBox(width: 16),
-                      Expanded(flex: 56, child: connectCard),
-                    ],
-                  ),
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(flex: 44, child: device),
+                          const SizedBox(width: 16),
+                          Expanded(flex: 56, child: connectCard),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    cloudCard,
+                  ],
                 );
               },
             ),
@@ -474,6 +485,153 @@ class _MzHomeViewState extends State<MzHomeView> {
     );
   }
 
+  /// 账号设备卡：地址簿里同账号登录过的所有设备。
+  Widget _cloudCard(BuildContext context) {
+    final p = MzPalette.of(context);
+    final signed = MzNative.cloudSignedIn;
+    return MzCard(
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          MzSectionTitle(
+            title: '我的设备',
+            subtitle: '同一账号登录的设备会自动同步到这里',
+            trailing: [
+              MzIconAction(
+                icon: Icons.sync_rounded,
+                tooltip: '立即同步',
+                onTap: _syncCloud,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (!signed)
+            Row(
+              children: [
+                Icon(Icons.cloud_off_rounded, size: 14, color: p.muted),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '当前是本地模式；登录账号后，同账号设备会自动出现在这里',
+                    style: MzType.small(context),
+                  ),
+                ),
+              ],
+            )
+          else
+            Obx(() {
+              final peers = MzNative.cloudPeers;
+              if (peers.isEmpty) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Row(
+                    children: [
+                      Icon(Icons.devices_other_rounded, size: 14, color: p.muted),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '该账号下还没有其它设备，在新设备上用同一账号登录即可自动出现',
+                          style: MzType.small(context),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }
+              final rows = <Widget>[];
+              for (var i = 0; i < peers.length; i++) {
+                if (i > 0) rows.add(Divider(color: p.hairline, height: 1));
+                rows.add(_cloudPeerRow(context, peers[i]));
+              }
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: rows,
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  Widget _cloudPeerRow(BuildContext context, Peer peer) {
+    final p = MzPalette.of(context);
+    final title = peer.alias.isNotEmpty
+        ? peer.alias
+        : (peer.hostname.isNotEmpty ? peer.hostname : peer.id);
+    return _HoverRow(
+      onTap: () => _connect(peer.id),
+      child: Row(
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: p.surfaceSoft,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(_platformIcon(peer.platform), size: 17, color: p.inkSub),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: p.ink,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  peer.id,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    letterSpacing: 0.6,
+                    color: p.muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          MzPill(label: peer.online ? '在线' : '离线',
+              color: peer.online ? p.success : p.muted, dense: true),
+          const SizedBox(width: 6),
+          MzIconAction(
+            icon: Icons.play_arrow_rounded,
+            tooltip: '连接',
+            size: 28,
+            onTap: () => _connect(peer.id),
+          ),
+          MzIconAction(
+            icon: Icons.close_rounded,
+            tooltip: '从账号设备中删除',
+            size: 28,
+            onTap: () => _deleteCloudPeer(peer.id),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _syncCloud() async {
+    await MzNative.syncCloud();
+    if (mounted) setState(() {});
+    showToast('已同步账号设备');
+  }
+
+  Future<void> _deleteCloudPeer(String id) async {
+    await MzNative.deleteCloudPeer(id);
+    if (mounted) setState(() {});
+    showToast('已从账号设备中删除');
+  }
+
   Widget _peerRow(BuildContext context, Peer peer) {
     final p = MzPalette.of(context);
     final title = peer.alias.isNotEmpty
@@ -557,12 +715,7 @@ class _MzHomeViewState extends State<MzHomeView> {
         return Icons.devices_rounded;
     }
   }
-
-  Widget _tipStrip(BuildContext context) {
-    return const SizedBox.shrink();
-  }
 }
-
 /// Row with a subtle hover surface.
 class _HoverRow extends StatefulWidget {
   final Widget child;

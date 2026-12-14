@@ -1,6 +1,8 @@
 import 'package:get/get.dart';
 
+import '../common.dart';
 import '../models/platform_model.dart';
+import '../models/user_model.dart';
 
 /// Local sign-in state for MO YOUNG Desk.
 ///
@@ -29,7 +31,37 @@ class MzAuth extends GetxController {
       signedIn.value = _incomingOnly();
       account.value = '';
     }
+    // 云端已登录（access_token 有效）时以账号名为准，地址簿才有意义。
+    if (cloudSignedIn) {
+      signedIn.value = true;
+      if (cloudLabel.isNotEmpty) account.value = cloudLabel;
+    }
     ready.value = true;
+  }
+
+  /// 是否已登录到账号服务器（地址簿 / 设备同步依赖它）。
+  bool get cloudSignedIn {
+    try {
+      return gFFI.userModel.isLogin;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 服务器返回的显示名，取不到时退回本地账号名。
+  String get cloudLabel {
+    try {
+      return gFFI.userModel.displayNameOrUserName;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// 拉取账号下的地址簿（= 同账号其它设备列表）。
+  Future<void> syncCloud() async {
+    try {
+      await UserModel.updateOtherModels();
+    } catch (_) {}
   }
 
   bool _incomingOnly() {
@@ -56,6 +88,15 @@ class MzAuth extends GetxController {
       await bind.mainSetLocalOption(key: kSessionKey, value: 'N');
       await bind.mainSetLocalOption(key: kAccountKey, value: '');
     } catch (_) {}
+    if (cloudSignedIn) {
+      try {
+        await gFFI.userModel.logOut();
+      } catch (_) {
+        try {
+          await gFFI.userModel.reset(resetOther: true);
+        } catch (_) {}
+      }
+    }
   }
 
   /// Persisted ID server so the login screen can pre-fill it.

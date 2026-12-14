@@ -68,12 +68,29 @@ class _MzLoginPageState extends State<MzLoginPage> {
     super.dispose();
   }
 
+  /// 账号服务器既用于 ID/中继，也用于 /api 账号接口；后者需要带 scheme。
+  static String _toApiServer(String input) {
+    var v = input.trim();
+    if (v.isEmpty) return '';
+    if (!v.startsWith('http://') && !v.startsWith('https://')) {
+      v = 'https://$v';
+    }
+    while (v.endsWith('/')) {
+      v = v.substring(0, v.length - 1);
+    }
+    return v;
+  }
+
   Future<void> _saveServer() async {
     final value = _server.text.trim();
     await MzAuth.instance.saveServer(value);
     try {
       await bind.mainSetOption(
           key: 'custom-rendezvous-server', value: value);
+      final api = _toApiServer(value);
+      if (api.isNotEmpty) {
+        await bind.mainSetOption(key: 'api-server', value: api);
+      }
     } catch (_) {}
     if (mounted) showToast('服务器地址已保存');
   }
@@ -98,7 +115,8 @@ class _MzLoginPageState extends State<MzLoginPage> {
     });
     try {
       if (_server.text.trim().isNotEmpty) {
-        await MzAuth.instance.saveServer(_server.text.trim());
+        await _saveServer();
+        if (!mounted) return;
       }
       final resp = await gFFI.userModel.login(LoginRequest(
         username: user,
@@ -131,6 +149,8 @@ class _MzLoginPageState extends State<MzLoginPage> {
       }
       if (ok) {
         await MzAuth.instance.signIn(user);
+        // 登录成功后立刻拉一次地址簿，同账号的其它设备就出现在首页了。
+        await MzAuth.instance.syncCloud();
         if (mounted) widget.onDone();
         return;
       }

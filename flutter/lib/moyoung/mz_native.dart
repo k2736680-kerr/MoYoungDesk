@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../common.dart';
 import '../models/peer_model.dart';
 import '../models/platform_model.dart';
+import '../models/user_model.dart';
 
 /// Thin guard around the Rust bridge.
 ///
@@ -77,6 +78,39 @@ class MzNative {
       await bind.mainRemovePeer(id: id);
     } catch (_) {}
     await loadRecent();
+  }
+
+  /// 是否已登录账号服务器（地址簿同步依赖它）。
+  static bool get cloudSignedIn {
+    try {
+      return gFFI.userModel.isLogin;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 账号地址簿里的设备（= 同账号登录过的所有设备）。
+  static List<Peer> get cloudPeers {
+    try {
+      return gFFI.abModel.currentAbPeers;
+    } catch (_) {
+      return const <Peer>[];
+    }
+  }
+
+  /// 拉一次地址簿。
+  static Future<void> syncCloud() async {
+    try {
+      await UserModel.updateOtherModels();
+    } catch (_) {}
+  }
+
+  /// 删除地址簿里的设备：服务端同步，其它设备也会跟着消失。
+  static Future<void> deleteCloudPeer(String id) async {
+    try {
+      await gFFI.abModel.deletePeers([id]);
+    } catch (_) {}
+    await syncCloud();
   }
 
   /// 重新生成一次性密码。
