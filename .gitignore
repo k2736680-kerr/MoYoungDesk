@@ -66,3 +66,9 @@ flutter/*.sh
 /local/
 *.secret
 server-config.secret
+
+# Local build outputs / driver drops
+flutter/build_dd/
+flutter/macos/build_dd/
+macos_dd/
+usbmmidd_v2/
