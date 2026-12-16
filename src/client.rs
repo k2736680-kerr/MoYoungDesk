@@ -887,9 +887,17 @@ impl Client {
             }
         }
         if !exchanged && legacy_secure {
-            secure_tcp(&mut socket, &key)
-                .await
-                .map_err(|e| anyhow!("Failed to secure tcp: {}", e))?;
+            // Servers older than the key exchange keep the socket open without answering. Treat
+            // that the same as a declined exchange and continue with the unencrypted punch.
+            if let Err(err) = secure_tcp(&mut socket, &key).await {
+                log::warn!(
+                    "Key exchange with {} failed, continuing without it: {}",
+                    rendezvous_server,
+                    err
+                );
+                socket = connect_tcp(&*rendezvous_server, CONNECT_TIMEOUT).await?;
+                my_addr = socket.local_addr();
+            }
         }
         // A token or switch code has always taken this socket straight to the punch without
         // waiting for the UDP NAT test. The WebRTC exchange does not replace that wait, it only
@@ -1808,7 +1816,16 @@ impl Client {
                 .with_context(|| "Failed to connect to rendezvous server")?;
 
             if !key.is_empty() && (!token.is_empty() || !switch_code.is_empty()) {
-                secure_tcp(&mut socket, key).await?;
+                if let Err(err) = secure_tcp(&mut socket, key).await {
+                    log::warn!(
+                        "Relay key exchange with {} failed, continuing without it: {}",
+                        rendezvous_server,
+                        err
+                    );
+                    socket = connect_tcp(rendezvous_server, CONNECT_TIMEOUT)
+                        .await
+                        .with_context(|| "Failed to connect to rendezvous server")?;
+                }
             }
 
             ipv4 = socket.local_addr().is_ipv4();
