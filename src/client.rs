@@ -13,7 +13,7 @@ use magnum_opus::{Channels::*, Decoder as AudioDecoder};
 use ringbuf::{ring_buffer::RbBase, Rb};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::c_void,
     net::SocketAddr,
     ops::Deref,
@@ -108,6 +108,48 @@ pub mod io_loop;
 pub mod screenshot;
 
 pub const MILLI1: Duration = Duration::from_millis(1);
+
+/// An hbbs older than the key exchange keeps the TCP connection open and never answers, so the
+/// probe has to give up long before the handshake timeout would.
+const KEY_EXCHANGE_PROBE_MS: u64 = 3000;
+
+lazy_static::lazy_static! {
+    /// Rendezvous servers that stayed silent through a whole probe. One probe per server is
+    /// enough: paying the timeout on every later connection only delays a connect that has to
+    /// fall back to the plain punch anyway.
+    static ref KEY_EXCHANGE_SILENT: Mutex<HashSet<String>> = Mutex::new(HashSet::new());
+}
+
+/// Exchanges the server key, but only if the server has ever shown that it can.
+async fn exchange_key(
+    socket: &mut Stream,
+    key: &str,
+    server: &str,
+    required: bool,
+) -> ResultType<()> {
+    if KEY_EXCHANGE_SILENT.lock().unwrap().contains(server) {
+        bail!("{} does not answer the key exchange", server);
+    }
+    let res = timeout(KEY_EXCHANGE_PROBE_MS, async {
+        if required {
+            secure_tcp_required(socket, key).await
+        } else {
+            secure_tcp(socket, key).await
+        }
+    })
+    .await;
+    match res {
+        Ok(res) => res,
+        Err(_) => {
+            KEY_EXCHANGE_SILENT.lock().unwrap().insert(server.to_owned());
+            log::warn!(
+                "{} stayed silent through the key exchange, skipping it from now on",
+                server
+            );
+            bail!("key exchange with {} timed out", server)
+        }
+    }
+}
 pub const SEC30: Duration = Duration::from_secs(30);
 // Empirical restart reconnect grace window.
 const RESTART_REMOTE_DEVICE_GRACE: Duration = Duration::from_secs(5 * 60);
@@ -872,7 +914,7 @@ impl Client {
             // exchange, the offer is dropped and this becomes a punch without WebRTC, on a fresh
             // socket since the failed exchange may have consumed a message on this one. Degrade
             // to no WebRTC, never to WebRTC signalling in the clear.
-            match secure_tcp_required(&mut socket, &key).await {
+            match exchange_key(&mut socket, &key, &rendezvous_server, true).await {
                 Ok(()) => exchanged = true,
                 Err(err) => {
                     log::warn!(
@@ -889,7 +931,7 @@ impl Client {
         if !exchanged && legacy_secure {
             // Servers older than the key exchange keep the socket open without answering. Treat
             // that the same as a declined exchange and continue with the unencrypted punch.
-            if let Err(err) = secure_tcp(&mut socket, &key).await {
+            if let Err(err) = exchange_key(&mut socket, &key, &rendezvous_server, false).await {
                 log::warn!(
                     "Key exchange with {} failed, continuing without it: {}",
                     rendezvous_server,
@@ -1816,7 +1858,7 @@ impl Client {
                 .with_context(|| "Failed to connect to rendezvous server")?;
 
             if !key.is_empty() && (!token.is_empty() || !switch_code.is_empty()) {
-                if let Err(err) = secure_tcp(&mut socket, key).await {
+                if let Err(err) = exchange_key(&mut socket, key, &rendezvous_server, false).await {
                     log::warn!(
                         "Relay key exchange with {} failed, continuing without it: {}",
                         rendezvous_server,
