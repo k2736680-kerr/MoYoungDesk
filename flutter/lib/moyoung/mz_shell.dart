@@ -36,7 +36,7 @@ class _MzAppShellState extends State<MzAppShell> {
   @override
   void initState() {
     super.initState();
-    _auth.load();
+    MzNative.applyBundledServerConfig().whenComplete(_auth.load);
     mzTabRequest.addListener(_onTabRequest);
     _onlineTimer = Timer.periodic(const Duration(seconds: 6), (_) {
       MzNative.refreshOnline(

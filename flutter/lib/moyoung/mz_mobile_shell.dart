@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 import 'mz_auth.dart';
 import 'mz_home_view.dart';
 import 'mz_login_page.dart';
+import 'mz_native.dart';
 import 'mz_settings_view.dart';
 import 'mz_theme.dart';
 import 'mz_ui.dart';
@@ -26,7 +27,7 @@ class _MzMobileShellState extends State<MzMobileShell> {
   @override
   void initState() {
     super.initState();
-    _auth.load();
+    MzNative.applyBundledServerConfig().whenComplete(_auth.load);
   }
 
   @override

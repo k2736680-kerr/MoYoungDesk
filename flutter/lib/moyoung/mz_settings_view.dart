@@ -313,6 +313,59 @@ class _MzSettingsViewState extends State<MzSettingsView> {
     );
   }
 
+  /// 用包里自带的 server-config.secret 覆盖当前网络配置（手输错了的兜底）。
+  Future<void> _restoreBundled() async {
+    try {
+      final raw = (await rootBundle.loadString('assets/server-config.secret'))
+          .trim();
+      if (raw.isEmpty) {
+        showToast('这个安装包里没有内置配置');
+        return;
+      }
+      final sc = ServerConfig.decode(raw);
+      if (sc.idServer.isEmpty) {
+        showToast('内置配置无效');
+        return;
+      }
+      final ok = await setServerConfig(null, null, sc);
+      if (!mounted) return;
+      if (ok) {
+        setState(_loadNetwork);
+        showToast('已恢复内置服务器配置，重启客户端后生效');
+      } else {
+        showToast('恢复失败');
+      }
+    } catch (_) {
+      showToast('内置配置读取失败');
+    }
+  }
+
+  Future<void> _importFromClipboard() async {
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      final text = data?.text?.trim() ?? '';
+      if (text.isEmpty) {
+        showToast('剪贴板是空的');
+        return;
+      }
+      final sc = ServerConfig.decode(text);
+      if (sc.idServer.isEmpty) {
+        showToast('这不是有效的服务器配置');
+        return;
+      }
+      final ok = await setServerConfig(null, null, sc);
+      if (!mounted) return;
+      if (ok) {
+        setState(_loadNetwork);
+        showToast('服务器配置已导入，重启客户端后生效');
+      } else {
+        showToast('导入失败，请检查配置内容');
+      }
+    } catch (_) {
+      showToast('这不是有效的服务器配置');
+    }
+  }
+
   Widget _networkCard(BuildContext context) {
     final p = MzPalette.of(context);
     return MzCard(
@@ -372,6 +425,14 @@ class _MzSettingsViewState extends State<MzSettingsView> {
             TextButton(
                 onPressed: _saving ? null : () => setState(_loadNetwork),
                 child: Text(_changes.isEmpty ? '重新读取' : '撤销并重新读取')),
+            TextButton.icon(
+                onPressed: _saving ? null : _importFromClipboard,
+                icon: const Icon(Icons.content_paste_go_rounded, size: 17),
+                label: const Text('从剪贴板导入')),
+            TextButton.icon(
+                onPressed: _saving ? null : _restoreBundled,
+                icon: const Icon(Icons.restore_rounded, size: 17),
+                label: const Text('用内置配置')),
           ]),
         ],
       ),

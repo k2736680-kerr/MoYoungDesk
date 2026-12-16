@@ -576,7 +576,7 @@ class _MzHomeViewState extends State<MzHomeView> {
           MzField(
             controller: _idController,
             focusNode: _idFocus,
-            hint: '例如 30439386，不要填写 IP',
+            hint: '填写对方的 ID，不要填写 IP',
             icon: Icons.dialpad_rounded,
             onSubmitted: (_) => _connect(),
             style: TextStyle(

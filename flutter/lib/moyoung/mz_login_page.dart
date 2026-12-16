@@ -70,14 +70,20 @@ class _MzLoginPageState extends State<MzLoginPage> {
   }
 
   /// 账号服务器既用于 ID/中继，也用于 /api 账号接口；后者需要带 scheme。
+  /// 自建服务基本都在 http 上，没写协议和端口时按 `http://host:21114` 处理，
+  /// 不然会拼出 `https://host`（443），请求直接握手失败。
   static String _toApiServer(String input) {
     var v = input.trim();
     if (v.isEmpty) return '';
     if (!v.startsWith('http://') && !v.startsWith('https://')) {
-      v = 'https://$v';
+      v = 'http://$v';
     }
     while (v.endsWith('/')) {
       v = v.substring(0, v.length - 1);
+    }
+    final uri = Uri.tryParse(v);
+    if (uri != null && !uri.hasPort) {
+      v = '$v:21114';
     }
     return v;
   }

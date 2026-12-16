@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 
 import '../common.dart';
 import '../utils/http_service.dart' as http;
@@ -148,6 +149,23 @@ class MzNative {
     }
     await syncCloud();
     return null;
+  }
+
+  /// 把打包进 App 的 `assets/server-config.secret` 当作默认服务器配置。
+  ///
+  /// 桌面端由 Rust 从程序目录读取；Android 的 APK 里没有可写的配置文件，
+  /// 只能从这里补一次，否则装完就是空配置、连不上也登不上。
+  static Future<void> applyBundledServerConfig() async {
+    try {
+      final current = await bind.mainGetOption(key: 'custom-rendezvous-server');
+      if (current.trim().isNotEmpty) return;
+      final raw = (await rootBundle.loadString('assets/server-config.secret'))
+          .trim();
+      if (raw.isEmpty) return;
+      final sc = ServerConfig.decode(raw);
+      if (sc.idServer.isEmpty) return;
+      await setServerConfig(null, null, sc);
+    } catch (_) {}
   }
 
   /// 重新生成一次性密码。
