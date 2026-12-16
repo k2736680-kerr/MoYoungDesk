@@ -3,7 +3,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../common.dart';
+import '../common.dart' hide Dialog;
 import '../models/platform_model.dart';
 import 'mz_auth.dart';
 import 'mz_native.dart';
@@ -20,9 +20,27 @@ class MzSettingsView extends StatefulWidget {
 }
 
 class _MzSettingsViewState extends State<MzSettingsView> {
-  final _idServer = TextEditingController();
-  final _relayServer = TextEditingController();
-  final _key = TextEditingController();
+  static const _labels = {
+    'custom-rendezvous-server': 'ID 服务器',
+    'relay-server': '中继服务器',
+    'key': '服务器公钥',
+  };
+  final _fields = {
+    for (final key in _labels.keys) key: TextEditingController()
+  };
+  Map<String, String>? _saved;
+  Set<String> _locked = {};
+  bool _saving = false;
+  bool _showKey = false;
+  String? _networkError;
+
+  Map<String, String> get _changes => {
+        for (final entry in _fields.entries)
+          if (_saved != null &&
+              !_locked.contains(entry.key) &&
+              entry.value.text.trim() != _saved![entry.key]!.trim())
+            entry.key: entry.value.text.trim(),
+      };
 
   String _version = '';
   ThemeMode _themeMode = ThemeMode.system;
@@ -30,9 +48,7 @@ class _MzSettingsViewState extends State<MzSettingsView> {
   @override
   void initState() {
     super.initState();
-    _idServer.text = _readOption('custom-rendezvous-server');
-    _relayServer.text = _readOption('relay-server');
-    _key.text = _readOption('key');
+    _loadNetwork();
     _themeMode = _readThemeMode();
     _loadVersion();
   }
@@ -45,11 +61,22 @@ class _MzSettingsViewState extends State<MzSettingsView> {
     }
   }
 
-  String _readOption(String key) {
+  void _loadNetwork() {
     try {
-      return bind.mainGetOptionSync(key: key);
+      final values = {
+        for (final key in _fields.keys) key: bind.mainGetOptionSync(key: key)
+      };
+      _locked = {
+        for (final key in _fields.keys)
+          if (bind.mainIsOptionFixed(key: key)) key
+      };
+      _saved = values;
+      values.forEach((key, value) => _fields[key]!.text = value);
+      _networkError = null;
+      _showKey = false;
     } catch (_) {
-      return '';
+      _saved = null;
+      _networkError = '无法读取服务器配置，请重试。';
     }
   }
 
@@ -62,9 +89,9 @@ class _MzSettingsViewState extends State<MzSettingsView> {
 
   @override
   void dispose() {
-    _idServer.dispose();
-    _relayServer.dispose();
-    _key.dispose();
+    for (final controller in _fields.values) {
+      controller.dispose();
+    }
     super.dispose();
   }
 
@@ -74,16 +101,64 @@ class _MzSettingsViewState extends State<MzSettingsView> {
     showToast('$label已复制');
   }
 
+  Future<bool> _confirm(String title, String message, String action) async =>
+      await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+                title: Text(title),
+                content: Text(message),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('取消')),
+                  ElevatedButton(
+                      onPressed: () => Navigator.pop(context, true),
+                      child: Text(action)),
+                ],
+              )) ??
+      false;
+
   Future<void> _saveNetwork() async {
+    final changes = _changes;
+    if (_saving || changes.isEmpty) return;
+    setState(() {
+      _saving = true;
+      _networkError = null;
+    });
     try {
-      await bind.mainSetOption(
-          key: 'custom-rendezvous-server', value: _idServer.text.trim());
-      await bind.mainSetOption(
-          key: 'relay-server', value: _relayServer.text.trim());
-      await bind.mainSetOption(key: 'key', value: _key.text.trim());
+      final cleared = changes.keys.where((key) => changes[key]!.isEmpty);
+      if (cleared.isNotEmpty &&
+          !await _confirm(
+              '清空服务器配置？',
+              '将清空${cleared.map((key) => _labels[key]).join('、')}，可能影响远程连接。',
+              '确认清空')) return;
+      for (final entry in changes.entries) {
+        if (!mounted) return;
+        if (entry.key == 'key' || entry.value.isEmpty) continue;
+        final error = await bind.mainTestIfValidServer(
+            server: entry.value, testWithProxy: true);
+        if (error.isNotEmpty) {
+          _networkError = '${_labels[entry.key]}地址验证失败，请检查主机名、端口和网络。';
+          return;
+        }
+      }
+      if (!mounted) return;
+      for (final key in _fields.keys) {
+        if (bind.mainGetOptionSync(key: key) != _saved![key] ||
+            (changes.containsKey(key) && bind.mainIsOptionFixed(key: key))) {
+          _networkError = '配置已在其他位置更改，请重新读取后再编辑。';
+          return;
+        }
+      }
+      for (final entry in changes.entries) {
+        await bind.mainSetOption(key: entry.key, value: entry.value);
+        _saved![entry.key] = entry.value;
+      }
       if (mounted) showToast('网络配置已保存，重启客户端后生效');
-    } catch (e) {
-      if (mounted) showToast('保存失败：$e');
+    } catch (_) {
+      _networkError = '未能完成保存，部分配置可能已更新，请重新读取并核对。';
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -102,6 +177,13 @@ class _MzSettingsViewState extends State<MzSettingsView> {
   }
 
   Future<void> _signOut() async {
+    if (_saving) return;
+    final auth = MzAuth.instance;
+    if (auth.signedIn.value || auth.cloudSignedIn || _changes.isNotEmpty) {
+      final confirmed = await _confirm(
+          '退出登录？', _changes.isEmpty ? '退出后将返回登录页。' : '未保存的网络更改将丢失。', '退出登录');
+      if (!confirmed || !mounted) return;
+    }
     await MzAuth.instance.signOut();
     if (mounted) widget.onSignedOut();
   }
@@ -109,49 +191,69 @@ class _MzSettingsViewState extends State<MzSettingsView> {
   @override
   Widget build(BuildContext context) {
     final p = MzPalette.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-              MzSize.pagePadding, 18, MzSize.pagePadding, 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('设置', style: MzType.h1(context)),
-              const SizedBox(height: 3),
-              Text('只保留远控必需的选项，其余功能已精简', style: MzType.small(context)),
-            ],
-          ),
-        ),
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(
-                MzSize.pagePadding, 0, MzSize.pagePadding, MzSize.pagePadding),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 720),
-                child: Column(
-                  children: [
-                    _securityCard(context),
-                    const SizedBox(height: 14),
-                    _networkCard(context),
-                    const SizedBox(height: 14),
-                    _appearanceCard(context),
-                    const SizedBox(height: 14),
-                    _accountCard(context),
-                    const SizedBox(height: 20),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 560;
+        final horizontal = compact ? 14.0 : MzSize.pagePadding;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                  horizontal, compact ? 14 : 18, horizontal, compact ? 10 : 14),
+              child: Row(
+                children: [
+                  Icon(Icons.tune_rounded, color: p.primary, size: 22),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text('设置中心', style: MzType.h1(context))),
+                  if (!compact)
                     Text(
-                      'MO YOUNG Desk${_version.isEmpty ? '' : ' v$_version'} · 内部定制构建',
-                      style: TextStyle(fontSize: 11, color: p.muted),
-                    ),
-                  ],
+                        'MO YOUNG Desk  ·  ${_platformName()}  ${_version.isEmpty ? '' : 'v$_version'}',
+                        style: MzType.small(context)),
+                ],
+              ),
+            ),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(horizontal, 0, horizontal, 24),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1120),
+                    child: constraints.maxWidth >= 820
+                        ? Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                  child: Column(children: [
+                                _securityCard(context),
+                                const SizedBox(height: 14),
+                                _appearanceCard(context),
+                              ])),
+                              const SizedBox(width: 16),
+                              Expanded(
+                                  child: Column(children: [
+                                _networkCard(context),
+                                const SizedBox(height: 14),
+                                _accountCard(context),
+                              ])),
+                            ],
+                          )
+                        : Column(children: [
+                            _securityCard(context),
+                            const SizedBox(height: 14),
+                            _networkCard(context),
+                            const SizedBox(height: 14),
+                            _appearanceCard(context),
+                            const SizedBox(height: 14),
+                            _accountCard(context),
+                          ]),
+                  ),
                 ),
               ),
             ),
-          ),
-        ),
-      ],
+          ],
+        );
+      },
     );
   }
 
@@ -198,7 +300,7 @@ class _MzSettingsViewState extends State<MzSettingsView> {
             context,
             icon: Icons.verified_user_outlined,
             title: '一次性密码',
-            subtitle: '每次查看主页自动刷新，仅本次有效',
+            subtitle: '刷新后，请将新密码告知可信的连接方。',
             action: MzGhostButton(
               label: '刷新',
               icon: Icons.autorenew_rounded,
@@ -218,49 +320,59 @@ class _MzSettingsViewState extends State<MzSettingsView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const MzSectionTitle(
+          MzSectionTitle(
             title: '网络',
-            subtitle: '使用自建服务器时填写，留空则走默认配置',
-          ),
-          const SizedBox(height: 16),
-          _fieldLabel(context, 'ID / 中继服务器地址'),
-          MzField(
-            controller: _idServer,
-            hint: '例如 desk.moyoung.com',
-            icon: Icons.dns_outlined,
-          ),
-          const SizedBox(height: 12),
-          _fieldLabel(context, 'Relay 服务器（可选）'),
-          MzField(
-            controller: _relayServer,
-            hint: '例如 relay.moyoung.com',
-            icon: Icons.router_outlined,
-          ),
-          const SizedBox(height: 12),
-          _fieldLabel(context, '服务器 Key（可选）'),
-          MzField(
-            controller: _key,
-            hint: '与服务端 hbbs 公钥一致',
-            icon: Icons.vpn_key_outlined,
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              MzPrimaryButton(
-                label: '保存配置',
-                icon: Icons.save_outlined,
-                height: 42,
-                onTap: _saveNetwork,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  '修改服务器后需要重启客户端才会重新注册。',
-                  style: TextStyle(fontSize: 11.5, color: p.muted),
-                ),
-              ),
+            subtitle: '留空使用默认配置，保存后请重启客户端。',
+            trailing: [
+              if (_changes.isNotEmpty)
+                MzPill(label: '未保存', color: p.warn, dense: true)
             ],
           ),
+          for (final entry in _fields.entries) ...[
+            const SizedBox(height: 12),
+            _fieldLabel(context,
+                '${_labels[entry.key]}${_locked.contains(entry.key) ? ' · 由管理员管理' : ''}'),
+            MzField(
+              controller: entry.value,
+              readOnly: _saving || _locked.contains(entry.key),
+              onChanged: (_) => setState(() => _networkError = null),
+              hint: entry.key == 'key' ? '与服务端 hbbs 公钥一致' : '主机名或 IP，可附加端口',
+              icon: entry.key == 'key'
+                  ? Icons.vpn_key_outlined
+                  : entry.key == 'relay-server'
+                      ? Icons.router_outlined
+                      : Icons.dns_outlined,
+              obscure: entry.key == 'key' && !_showKey,
+              suffix: entry.key != 'key'
+                  ? null
+                  : IconButton(
+                      tooltip: _showKey ? '隐藏公钥' : '显示公钥',
+                      icon: Icon(
+                          _showKey
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                          size: 18),
+                      onPressed: () => setState(() => _showKey = !_showKey),
+                    ),
+            ),
+          ],
+          if (_networkError != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(_networkError!,
+                  style: MzType.small(context).copyWith(color: p.danger)),
+            ),
+          const SizedBox(height: 16),
+          Wrap(spacing: 8, runSpacing: 6, children: [
+            ElevatedButton.icon(
+              icon: const Icon(Icons.save_outlined, size: 17),
+              label: Text(_saving ? '正在保存…' : '保存配置'),
+              onPressed: _saving || _changes.isEmpty ? null : _saveNetwork,
+            ),
+            TextButton(
+                onPressed: _saving ? null : () => setState(_loadNetwork),
+                child: Text(_changes.isEmpty ? '重新读取' : '撤销并重新读取')),
+          ]),
         ],
       ),
     );
@@ -354,9 +466,7 @@ class _MzSettingsViewState extends State<MzSettingsView> {
                         style: MzType.h2(context)),
                     const SizedBox(height: 2),
                     Text(
-                      account.isEmpty
-                          ? '未登录，所有会话仍在本机完成'
-                          : '已登录魔样账号',
+                      account.isEmpty ? '未登录，所有会话仍在本机完成' : '已登录魔样账号',
                       style: MzType.small(context),
                     ),
                   ],
@@ -450,9 +560,7 @@ class _MzSettingsViewState extends State<MzSettingsView> {
                     padding: const EdgeInsets.only(top: 2),
                     child: Text(v.text,
                         style: TextStyle(
-                            fontSize: 12,
-                            letterSpacing: 0.8,
-                            color: p.muted)),
+                            fontSize: 12, letterSpacing: 0.8, color: p.muted)),
                   ),
                 )
               else if (subtitle != null)
@@ -529,8 +637,12 @@ class _PasswordDialogState extends State<_PasswordDialog> {
   @override
   Widget build(BuildContext context) {
     final p = MzPalette.of(context);
-    return Center(
-      child: Material(
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      child: SingleChildScrollView(
+          child: Material(
         color: p.surface,
         surfaceTintColor: Colors.transparent,
         borderRadius: BorderRadius.circular(MzSize.rLg),
@@ -557,7 +669,8 @@ class _PasswordDialogState extends State<_PasswordDialog> {
                         color: p.primary.withValues(alpha: 0.10),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: Icon(Icons.key_rounded, size: 18, color: p.primary),
+                      child:
+                          Icon(Icons.key_rounded, size: 18, color: p.primary),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -581,6 +694,7 @@ class _PasswordDialogState extends State<_PasswordDialog> {
                 MzField(
                   key: const ValueKey('mz-pass-confirm'),
                   controller: _p1,
+                  onSubmitted: (_) => _save(),
                   obscure: true,
                   hint: '再次输入确认',
                   icon: Icons.key_rounded,
@@ -621,7 +735,7 @@ class _PasswordDialogState extends State<_PasswordDialog> {
             ),
           ),
         ),
-      ),
+      )),
     );
   }
 }

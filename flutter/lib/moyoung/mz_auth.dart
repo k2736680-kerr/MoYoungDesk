@@ -73,7 +73,7 @@ class MzAuth extends GetxController {
   }
 
   Future<void> signIn(String name) async {
-    account.value = name.trim().isEmpty ? '魔样用户' : name.trim();
+    account.value = name.trim().isEmpty ? '本地模式' : name.trim();
     signedIn.value = true;
     try {
       await bind.mainSetLocalOption(key: kSessionKey, value: 'Y');
@@ -108,6 +108,28 @@ class MzAuth extends GetxController {
     } catch (_) {
       return '';
     }
+  }
+
+  /// 账号服务器已配置但尚未拿到 access_token 时，应重新走登录页。
+  bool get needsCloudLogin {
+    if (cloudSignedIn) return false;
+    try {
+      if (bind.isDisableAccount()) return false;
+      return bind.mainGetOptionSync(key: 'api-server').trim().isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 回到登录页（不清服务器配置；若已云端登录会先登出）。
+  Future<void> reopenLogin() async {
+    if (cloudSignedIn) await signOut();
+    signedIn.value = false;
+    account.value = '';
+    try {
+      await bind.mainSetLocalOption(key: kSessionKey, value: 'N');
+      await bind.mainSetLocalOption(key: kAccountKey, value: '');
+    } catch (_) {}
   }
 
   Future<void> saveServer(String server) async {

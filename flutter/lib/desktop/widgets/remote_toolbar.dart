@@ -851,13 +851,23 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
             'Y') {
       toolbarItems.add(_KeyboardMenu(id: widget.id, ffi: widget.ffi));
     }
+    Widget sectionDivider() => Center(
+          child: Container(
+            width: isHorizontal ? 1 : 18,
+            height: isHorizontal ? 18 : 1,
+            margin: const EdgeInsets.all(4),
+            color: Theme.of(context).dividerColor,
+          ),
+        );
+    if (isWindows) toolbarItems.add(sectionDivider());
     toolbarItems.add(_ChatMenu(id: widget.id, ffi: widget.ffi));
     if (!isWeb) {
       toolbarItems.add(_VoiceCallMenu(id: widget.id, ffi: widget.ffi));
     }
     if (!isWeb) toolbarItems.add(_RecordMenu());
+    if (isWindows) toolbarItems.add(sectionDivider());
     toolbarItems.add(_CloseMenu(id: widget.id, ffi: widget.ffi));
-    final toolbarBorderRadius = BorderRadius.all(Radius.circular(4.0));
+    final toolbarBorderRadius = BorderRadius.circular(isWindows ? 12 : 4);
     // innerAxis: how the toolbar icons themselves flow.
     // outerAxis: how the toolbar block and the handle stack against each other
     // (perpendicular to the dock edge, so the handle hangs off the interior face).

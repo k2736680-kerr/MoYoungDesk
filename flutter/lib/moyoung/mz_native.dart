@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../common.dart';
+import '../utils/http_service.dart' as http;
 import '../models/peer_model.dart';
 import '../models/platform_model.dart';
 import '../models/user_model.dart';
@@ -35,6 +36,22 @@ class MzNative {
     } catch (_) {
       return _fallbackPass;
     }
+  }
+
+  static Listenable get cloudNotifier {
+    try {
+      return gFFI.groupModel.peersModel;
+    } catch (_) {
+      return _noRecent;
+    }
+  }
+
+  /// Asks the ID server which of these devices are currently reachable.
+  static Future<void> refreshOnline(List<String> ids) async {
+    if (ids.isEmpty) return;
+    try {
+      await bind.queryOnlines(ids: ids);
+    } catch (_) {}
   }
 
   static Listenable get recentNotifier {
@@ -89,10 +106,18 @@ class MzNative {
     }
   }
 
-  /// 账号地址簿里的设备（= 同账号登录过的所有设备）。
+  /// 账号下可见设备。legacy API 走 `/api/peers`（groupModel），新地址簿走 abModel。
   static List<Peer> get cloudPeers {
     try {
-      return gFFI.abModel.currentAbPeers;
+      final ab = gFFI.abModel.currentAbPeers;
+      final group = gFFI.groupModel.peers;
+      if (ab.isEmpty) return List<Peer>.from(group);
+      if (group.isEmpty) return List<Peer>.from(ab);
+      final merged = <String, Peer>{};
+      for (final p in [...group, ...ab]) {
+        merged[p.id] = p;
+      }
+      return merged.values.toList();
     } catch (_) {
       return const <Peer>[];
     }
@@ -105,12 +130,24 @@ class MzNative {
     } catch (_) {}
   }
 
-  /// 删除地址簿里的设备：服务端同步，其它设备也会跟着消失。
-  static Future<void> deleteCloudPeer(String id) async {
+  /// 删除账号设备。legacy 服务只在 `/api/peers` 中保存这些记录，地址簿里没有对应数据。
+  static Future<String?> deleteCloudPeer(String id) async {
     try {
-      await gFFI.abModel.deletePeers([id]);
-    } catch (_) {}
+      final api = '${await bind.mainGetApiServer()}/api/peers/$id';
+      final headers = getHttpHeaders();
+      headers['Content-Type'] = 'application/json';
+      final response = await http.delete(Uri.parse(api), headers: headers);
+      if (response.statusCode == 404 || response.statusCode == 405) {
+        final removed = await gFFI.abModel.deletePeers([id]);
+        if (!removed) return '服务器没有提供删除这台设备的接口';
+      } else if (response.statusCode != 200 && response.statusCode != 204) {
+        return '删除失败（HTTP ${response.statusCode}）';
+      }
+    } catch (error) {
+      return '删除失败：$error';
+    }
     await syncCloud();
+    return null;
   }
 
   /// 重新生成一次性密码。

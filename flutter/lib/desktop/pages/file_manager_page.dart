@@ -85,7 +85,7 @@ class _FileManagerPageState extends State<FileManagerPage>
     with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
   final _mouseFocusScope = Rx<MouseFocusScope>(MouseFocusScope.none);
 
-  final _dropMaskVisible = false.obs; // TODO impl drop mask
+  final _dropMaskVisible = false.obs;
   final _overlayKeyState = OverlayKeyState();
   final _uniqueKey = UniqueKey();
 
@@ -188,15 +188,42 @@ class _FileManagerPageState extends State<FileManagerPage>
 
   Widget dropArea(FileManagerView fileView) {
     return DropTarget(
-        onDragDone: (detail) =>
-            handleDragDone(detail, fileView.controller.isLocal),
+        onDragDone: (detail) {
+          _dropMaskVisible.value = false;
+          handleDragDone(detail, fileView.controller.isLocal);
+        },
         onDragEntered: (enter) {
-          _dropMaskVisible.value = true;
+          _dropMaskVisible.value = !fileView.controller.isLocal;
         },
         onDragExited: (exit) {
           _dropMaskVisible.value = false;
         },
-        child: fileView);
+        child: !isWindows || fileView.controller.isLocal
+            ? fileView
+            : Stack(fit: StackFit.expand, children: [
+                fileView,
+                Obx(() {
+                  if (!_dropMaskVisible.value) return const SizedBox.shrink();
+                  final colors = Theme.of(context).colorScheme;
+                  return IgnorePointer(
+                    child: Container(
+                      margin: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: colors.surface.withValues(alpha: .94),
+                        border: Border.all(color: colors.primary, width: 2),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                        Icon(Icons.drive_folder_upload_outlined, size: 42, color: colors.primary),
+                        const SizedBox(height: 10),
+                        Text(translate('Send files'), style: Theme.of(context).textTheme.titleMedium),
+                        Text('${translate("Remote Computer")} · ${widget.id}',
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ]),
+                    ),
+                  );
+                }),
+              ]));
   }
 
   Widget generateCard(Widget child) {

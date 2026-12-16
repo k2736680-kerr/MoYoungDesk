@@ -2,7 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common/hbbs/hbbs.dart';
-import 'package:flutter_hbb/common/widgets/login.dart' show verificationCodeDialog;
+import 'package:flutter_hbb/common/widgets/login.dart'
+    show verificationCodeDialog;
 import 'package:flutter_hbb/models/platform_model.dart';
 
 import '../common.dart';
@@ -38,13 +39,13 @@ class _MzLoginPageState extends State<MzLoginPage> {
   @override
   void initState() {
     super.initState();
-    final auth = MzAuth.instance;
-    _server.text = auth.lastServer;
     try {
+      _server.text = bind.mainGetOptionSync(key: 'api-server');
       _hasAccountApi = !bind.isDisableAccount();
     } catch (_) {
       _hasAccountApi = true;
     }
+    _initialServer = _server.text.trim();
     _loadVersion();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _hasAccountApi) _userFocus.requestFocus();
@@ -81,18 +82,42 @@ class _MzLoginPageState extends State<MzLoginPage> {
     return v;
   }
 
-  Future<void> _saveServer() async {
+  late String _initialServer;
+
+  Future<bool> _saveServer() async {
     final value = _server.text.trim();
-    await MzAuth.instance.saveServer(value);
+    if (value == _initialServer) return true;
+    final api = _toApiServer(value);
+    final uri = Uri.tryParse(api);
+    if (uri == null ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        uri.path.isNotEmpty) {
+      setState(() => _error = '请输入有效的账号服务器地址');
+      return false;
+    }
     try {
-      await bind.mainSetOption(
-          key: 'custom-rendezvous-server', value: value);
-      final api = _toApiServer(value);
-      if (api.isNotEmpty) {
-        await bind.mainSetOption(key: 'api-server', value: api);
+      if (bind.mainIsOptionFixed(key: 'api-server')) {
+        setState(() => _error = '账号服务器已由管理员指定');
+        return false;
       }
-    } catch (_) {}
-    if (mounted) showToast('服务器地址已保存');
+      await bind.mainSetOption(key: 'api-server', value: api);
+      if (bind.mainGetOptionSync(key: 'api-server') != api) {
+        throw StateError('server not saved');
+      }
+      await MzAuth.instance.saveServer(value);
+      _initialServer = value;
+    } catch (_) {
+      if (mounted) setState(() => _error = '登录失败，账号服务器未能保存');
+      return false;
+    }
+    if (mounted) {
+      setState(() => _error = '');
+      showToast('账号服务器已保存');
+    }
+    return true;
   }
 
   Future<void> _signIn() async {
@@ -114,10 +139,11 @@ class _MzLoginPageState extends State<MzLoginPage> {
       _error = '';
     });
     try {
-      if (_server.text.trim().isNotEmpty) {
-        await _saveServer();
-        if (!mounted) return;
+      if (!await _saveServer()) {
+        if (mounted) setState(() => _busy = false);
+        return;
       }
+      if (!mounted) return;
       final resp = await gFFI.userModel.login(LoginRequest(
         username: user,
         password: pass,
@@ -179,6 +205,25 @@ class _MzLoginPageState extends State<MzLoginPage> {
   }
 
   Future<void> _skip() async {
+    if (MzAuth.instance.needsCloudLogin) {
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('跳过登录？'),
+          content: const Text(
+              '已配置账号服务器。跳过登录时只能手动输入设备 ID，无法同步手机上的设备列表。'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('返回登录')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('仍跳过')),
+          ],
+        ),
+      );
+      if (go != true || !mounted) return;
+    }
     await MzAuth.instance.signIn('');
     if (mounted) widget.onDone();
   }
@@ -189,7 +234,7 @@ class _MzLoginPageState extends State<MzLoginPage> {
       backgroundColor: MzPalette.of(context).canvas,
       body: LayoutBuilder(
         builder: (context, c) {
-          final wide = c.maxWidth >= 900;
+          final wide = c.maxWidth >= 900 && c.maxHeight >= 600;
           if (!wide) {
             return SingleChildScrollView(
               child: Column(
@@ -227,8 +272,7 @@ class _MzLoginPageState extends State<MzLoginPage> {
           if (_version.isNotEmpty)
             Text('v$_version',
                 style: TextStyle(
-                    fontSize: 11,
-                    color: Colors.white.withValues(alpha: 0.55))),
+                    fontSize: 11, color: Colors.white.withValues(alpha: 0.55))),
         ],
       ),
     );
@@ -247,121 +291,123 @@ class _MzLoginPageState extends State<MzLoginPage> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 420),
             child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (!compact) ...[
-                const SizedBox(height: 10),
-                Text('欢迎回来', style: MzType.display(context)),
-                const SizedBox(height: 8),
-                Text(
-                  '登录魔样账号以同步设备与授权；也可以跳过登录，直接开始远控。',
-                  style: MzType.body(context).copyWith(color: p.muted),
-                ),
-                const SizedBox(height: 30),
-              ] else
-                const SizedBox(height: 18),
-              _label(context, '账号'),
-              MzField(
-                controller: _user,
-                focusNode: _userFocus,
-                hint: _hasAccountApi ? '魔样账号 / 邮箱' : '账号登录未启用',
-                icon: Icons.alternate_email_rounded,
-                onSubmitted: (_) => _passFocus.requestFocus(),
-              ),
-              const SizedBox(height: 16),
-              _label(context, '密码'),
-              MzField(
-                controller: _pass,
-                focusNode: _passFocus,
-                hint: '登录密码',
-                icon: Icons.lock_outline_rounded,
-                obscure: _obscure,
-                onSubmitted: (_) => _signIn(),
-                suffix: MzIconAction(
-                  icon: _obscure
-                      ? Icons.visibility_off_outlined
-                      : Icons.visibility_outlined,
-                  tooltip: _obscure ? '显示密码' : '隐藏密码',
-                  onTap: () => setState(() => _obscure = !_obscure),
-                ),
-              ),
-              const SizedBox(height: 10),
-              _serverSection(context),
-              if (_error.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: p.danger.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(MzSize.rSm),
-                    border:
-                        Border.all(color: p.danger.withValues(alpha: 0.28)),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (!compact) ...[
+                  const SizedBox(height: 10),
+                  Text('欢迎回来', style: MzType.display(context)),
+                  const SizedBox(height: 8),
+                  Text(
+                    '登录魔样账号以同步设备与授权；也可以跳过登录，直接开始远控。',
+                    style: MzType.body(context).copyWith(color: p.muted),
                   ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  const SizedBox(height: 30),
+                ] else
+                  const SizedBox(height: 18),
+                _label(context, '账号'),
+                MzField(
+                  controller: _user,
+                  focusNode: _userFocus,
+                  hint: _hasAccountApi ? '魔样账号 / 邮箱' : '账号登录未启用',
+                  icon: Icons.alternate_email_rounded,
+                  onSubmitted: (_) => _passFocus.requestFocus(),
+                ),
+                const SizedBox(height: 16),
+                _label(context, '密码'),
+                MzField(
+                  controller: _pass,
+                  focusNode: _passFocus,
+                  hint: '登录密码',
+                  icon: Icons.lock_outline_rounded,
+                  obscure: _obscure,
+                  onSubmitted: (_) => _signIn(),
+                  suffix: MzIconAction(
+                    icon: _obscure
+                        ? Icons.visibility_off_outlined
+                        : Icons.visibility_outlined,
+                    tooltip: _obscure ? '显示密码' : '隐藏密码',
+                    onTap: () => setState(() => _obscure = !_obscure),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                _serverSection(context),
+                if (_error.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: p.danger.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(MzSize.rSm),
+                      border:
+                          Border.all(color: p.danger.withValues(alpha: 0.28)),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(Icons.error_outline_rounded,
+                            size: 16, color: p.danger),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(_error,
+                              style: TextStyle(
+                                  fontSize: 12.5,
+                                  height: 1.4,
+                                  color: p.danger)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 22),
+                MzPrimaryButton(
+                  label: '登录并开始远控',
+                  icon: Icons.login_rounded,
+                  expand: true,
+                  height: 48,
+                  loading: _busy,
+                  onTap: _signIn,
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    Expanded(child: Divider(color: p.hairline)),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Text('或', style: MzType.small(context)),
+                    ),
+                    Expanded(child: Divider(color: p.hairline)),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                MzGhostButton(
+                  label: '跳过登录，直接进入',
+                  icon: Icons.arrow_forward_rounded,
+                  expand: true,
+                  height: 46,
+                  onTap: _skip,
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  '跳过登录不影响远控：本机 ID、密码与会话加密均在本地完成。',
+                  style: MzType.small(context).copyWith(fontSize: 11.5),
+                ),
+                if (!compact) const SizedBox(height: 36),
+                if (!compact)
+                  Row(
                     children: [
-                      Icon(Icons.error_outline_rounded,
-                          size: 16, color: p.danger),
-                      const SizedBox(width: 8),
+                      Icon(Icons.lock_rounded, size: 13, color: p.muted),
+                      const SizedBox(width: 6),
                       Expanded(
-                        child: Text(_error,
-                            style: TextStyle(
-                                fontSize: 12.5, height: 1.4, color: p.danger)),
+                        child: Text(
+                          'MO YOUNG Desk${_version.isEmpty ? '' : ' v$_version'} · 会话端到端加密',
+                          style: MzType.small(context).copyWith(fontSize: 11),
+                        ),
                       ),
                     ],
                   ),
-                ),
               ],
-              const SizedBox(height: 22),
-              MzPrimaryButton(
-                label: '登录并开始远控',
-                icon: Icons.login_rounded,
-                expand: true,
-                height: 48,
-                loading: _busy,
-                onTap: _signIn,
-              ),
-              const SizedBox(height: 18),
-              Row(
-                children: [
-                  Expanded(child: Divider(color: p.hairline)),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Text('或', style: MzType.small(context)),
-                  ),
-                  Expanded(child: Divider(color: p.hairline)),
-                ],
-              ),
-              const SizedBox(height: 18),
-              MzGhostButton(
-                label: '跳过登录，直接进入',
-                icon: Icons.arrow_forward_rounded,
-                expand: true,
-                height: 46,
-                onTap: _skip,
-              ),
-              const SizedBox(height: 14),
-              Text(
-                '跳过登录不影响远控：本机 ID、密码与会话加密均在本地完成。',
-                style: MzType.small(context).copyWith(fontSize: 11.5),
-              ),
-              if (!compact) const SizedBox(height: 36),
-              if (!compact)
-                Row(
-                  children: [
-                    Icon(Icons.lock_rounded, size: 13, color: p.muted),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        'MO YOUNG Desk${_version.isEmpty ? '' : ' v$_version'} · 会话端到端加密',
-                        style: MzType.small(context).copyWith(fontSize: 11),
-                      ),
-                    ),
-                  ],
-                ),
-            ],
             ),
           ),
         ),
@@ -461,8 +507,8 @@ class _HeroPanel extends StatelessWidget {
                   const MzWordmark(onDark: true),
                   const Spacer(),
                   Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 5),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(
                       color: Colors.white.withValues(alpha: 0.10),
                       borderRadius: BorderRadius.circular(999),
