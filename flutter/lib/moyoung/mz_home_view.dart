@@ -5,6 +5,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../common.dart';
 import '../consts.dart';
@@ -43,10 +44,16 @@ class _MzHomeViewState extends State<MzHomeView> {
   String _systemError = '';
   String _hostName = '';
 
+  String _permTitle = '';
+  String _permDesc = '';
+  String _permAction = '';
+  VoidCallback? _permOnTap;
+
   @override
   void initState() {
     super.initState();
     _bootstrap();
+    _checkPermissions();
     _statusTimer =
         Timer.periodic(const Duration(seconds: 3), (_) => _refreshStatus());
     _onlineTimer = Timer.periodic(
@@ -107,6 +114,98 @@ class _MzHomeViewState extends State<MzHomeView> {
         });
       }
     } catch (_) {}
+    _checkPermissions();
+  }
+
+  /// 被控端能否出画面/被操作，取决于系统授权。缺什么就在这里提示什么，
+  /// 点按钮直接跳到对应的系统设置页。
+  void _checkPermissions() {
+    var title = '';
+    var desc = '';
+    var action = '';
+    VoidCallback? onTap;
+    try {
+      if (Platform.isMacOS) {
+        final outgoingOnly = bind.isOutgoingOnly();
+        if (!outgoingOnly && !bind.mainIsCanScreenRecording(prompt: false)) {
+          title = '需要「屏幕录制」权限';
+          desc = '没有这个权限，别人连上来只能看到黑屏。点右侧按钮打开系统设置，勾选 MoYoungDesk 后重启一次客户端即可。';
+          action = '去授权';
+          onTap = () async {
+            bind.mainIsCanScreenRecording(prompt: true);
+            await launchUrl(Uri.parse(
+                'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'));
+          };
+        } else if (!outgoingOnly && !bind.mainIsProcessTrusted(prompt: false)) {
+          title = '需要「辅助功能」权限';
+          desc = '用于接收远端的鼠标键盘操作。点右侧按钮打开系统设置，勾选 MoYoungDesk。';
+          action = '去授权';
+          onTap = () async {
+            bind.mainIsProcessTrusted(prompt: true);
+            await launchUrl(Uri.parse(
+                'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'));
+          };
+        } else if (!bind.mainIsCanInputMonitoring(prompt: false)) {
+          title = '需要「输入监控」权限';
+          desc = '用于接收远端的键盘输入。点右侧按钮打开系统设置，勾选 MoYoungDesk。';
+          action = '去授权';
+          onTap = () async {
+            bind.mainIsCanInputMonitoring(prompt: true);
+            await launchUrl(Uri.parse(
+                'x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent'));
+          };
+        }
+      } else if (Platform.isWindows &&
+          !bind.isDisableInstallation() &&
+          !bind.mainIsInstalled()) {
+        title = '还没有安装为系统服务';
+        desc = '不安装服务时，本机锁屏、注销或重启后别人无法连上。建议先安装服务。';
+        action = '立即安装';
+        onTap = () => bind.mainGotoInstall();
+      }
+    } catch (_) {}
+    if (title == _permTitle && desc == _permDesc) return;
+    if (!mounted) return;
+    setState(() {
+      _permTitle = title;
+      _permDesc = desc;
+      _permAction = action;
+      _permOnTap = onTap;
+    });
+  }
+
+  Widget _permissionCard(BuildContext context) {
+    final p = MzPalette.of(context);
+    return MzCard(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+      color: Color.alphaBlend(p.warn.withValues(alpha: 0.08), p.surface),
+      child: Row(
+        children: [
+          Icon(Icons.shield_outlined, color: p.warn, size: 22),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _permTitle,
+                  style: MzType.body(context)
+                      .copyWith(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 4),
+                Text(_permDesc, style: MzType.small(context)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 14),
+          MzPrimaryButton(
+            label: _permAction,
+            onTap: _permOnTap,
+            height: 38,
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -202,6 +301,8 @@ class _MzHomeViewState extends State<MzHomeView> {
             child: LayoutBuilder(
               builder: (context, c) {
                 final wide = c.maxWidth >= 620;
+                final perm =
+                    _permTitle.isEmpty ? null : _permissionCard(context);
                 final device = _deviceCard(context);
                 final connectCard = _connectCard(context);
                 final deviceLists = Column(
@@ -216,6 +317,10 @@ class _MzHomeViewState extends State<MzHomeView> {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (perm != null) ...[
+                        perm,
+                        const SizedBox(height: 16),
+                      ],
                       device,
                       const SizedBox(height: 16),
                       connectCard,
@@ -227,6 +332,10 @@ class _MzHomeViewState extends State<MzHomeView> {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (perm != null) ...[
+                      perm,
+                      const SizedBox(height: 16),
+                    ],
                     IntrinsicHeight(
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
