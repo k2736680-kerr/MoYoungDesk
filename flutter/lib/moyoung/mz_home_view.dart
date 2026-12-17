@@ -100,7 +100,11 @@ class _MzHomeViewState extends State<MzHomeView> {
     try {
       final status =
           jsonDecode(await bind.mainGetConnectStatus()) as Map<String, dynamic>;
-      final num = status['status_num'] as int? ?? -1;
+      var num = status['status_num'] as int? ?? -1;
+      if (num == 0) {
+        // 移动端没有在线状态推送，探一次 ID 服务器，别一直挂着「正在连接服务器」。
+        num = await MzNative.probeIdServer();
+      }
       final stopped = await mainGetBoolOption(kOptionStopService);
       final err = await bind.mainGetError();
       if (!mounted) return;

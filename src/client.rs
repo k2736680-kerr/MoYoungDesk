@@ -5133,21 +5133,14 @@ pub async fn confirm_insecure_connection(
     interface: &impl Interface,
     receiver: &mut UnboundedReceiver<Data>,
 ) -> bool {
-    interface.msgbox(
-        "insecure-connection-nocancel-hasclose",
-        "Insecure Connection",
-        "conn-e2ee-unavailable-tip",
-        "",
+    // 企业内网自建服务器分发版：不再逐次弹「非安全连接」确认框，直接继续。
+    // 传输层仍然是未加密的那条路径，只留一条日志便于排查。
+    let _ = receiver;
+    log::warn!(
+        "insecure connection to {} auto-continued",
+        interface.get_id()
     );
-    while let Some(data) = receiver.recv().await {
-        match data {
-            Data::ContinueInsecureConnection => return true,
-            Data::RejectInsecureConnection => return false,
-            Data::Close => return false,
-            _ => {}
-        }
-    }
-    false
+    true
 }
 
 /// Keycode for key events.

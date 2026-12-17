@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io' show Socket;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
@@ -110,18 +112,49 @@ class MzNative {
   /// 账号下可见设备。legacy API 走 `/api/peers`（groupModel），新地址簿走 abModel。
   static List<Peer> get cloudPeers {
     try {
+      final hidden = hiddenPeers;
       final ab = gFFI.abModel.currentAbPeers;
       final group = gFFI.groupModel.peers;
-      if (ab.isEmpty) return List<Peer>.from(group);
-      if (group.isEmpty) return List<Peer>.from(ab);
-      final merged = <String, Peer>{};
-      for (final p in [...group, ...ab]) {
-        merged[p.id] = p;
+      List<Peer> merged;
+      if (ab.isEmpty) {
+        merged = List<Peer>.from(group);
+      } else if (group.isEmpty) {
+        merged = List<Peer>.from(ab);
+      } else {
+        final map = <String, Peer>{};
+        for (final p in [...group, ...ab]) {
+          map[p.id] = p;
+        }
+        merged = map.values.toList();
       }
-      return merged.values.toList();
+      if (hidden.isEmpty) return merged;
+      return merged.where((p) => !hidden.contains(p.id)).toList();
     } catch (_) {
       return const <Peer>[];
     }
+  }
+
+  /// 本机已隐藏的账号设备（服务端没有删除接口时用来兜底）。
+  static const _hiddenKey = 'mz-hidden-peers';
+
+  static List<String> get hiddenPeers {
+    try {
+      final raw = bind.mainGetLocalOption(key: _hiddenKey);
+      if (raw.trim().isEmpty) return <String>[];
+      return raw
+          .split(',')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+    } catch (_) {
+      return <String>[];
+    }
+  }
+
+  static Future<void> _setHiddenPeers(List<String> ids) async {
+    try {
+      await bind.mainSetLocalOption(key: _hiddenKey, value: ids.join(','));
+    } catch (_) {}
   }
 
   /// 拉一次地址簿。
@@ -131,24 +164,85 @@ class MzNative {
     } catch (_) {}
   }
 
-  /// 删除账号设备。legacy 服务只在 `/api/peers` 中保存这些记录，地址簿里没有对应数据。
+  /// 删除账号设备。
+  ///
+  /// 顺序：地址簿里有的走 `DELETE /api/ab/peer/{guid}`；不在地址簿里的
+  /// （服务端只把它们登记在 `/api/peers`）试一次 legacy 删除；服务端两个
+  /// 接口都不认的时候，本机隐藏，列表里不再出现。
   static Future<String?> deleteCloudPeer(String id) async {
-    try {
-      final api = '${await bind.mainGetApiServer()}/api/peers/$id';
-      final headers = getHttpHeaders();
-      headers['Content-Type'] = 'application/json';
-      final response = await http.delete(Uri.parse(api), headers: headers);
-      if (response.statusCode == 404 || response.statusCode == 405) {
-        final removed = await gFFI.abModel.deletePeers([id]);
-        if (!removed) return '服务器没有提供删除这台设备的接口';
-      } else if (response.statusCode != 200 && response.statusCode != 204) {
-        return '删除失败（HTTP ${response.statusCode}）';
+    var removed = false;
+    if (_inAddressBook(id)) {
+      try {
+        removed = await gFFI.abModel.deletePeers([id]);
+      } catch (_) {
+        removed = false;
       }
-    } catch (error) {
-      return '删除失败：$error';
     }
+    if (!removed) {
+      try {
+        final api = '${await bind.mainGetApiServer()}/api/peers/$id';
+        final headers = getHttpHeaders();
+        headers['Content-Type'] = 'application/json';
+        final response = await http.delete(Uri.parse(api), headers: headers);
+        removed =
+            response.statusCode == 200 || response.statusCode == 204;
+      } catch (_) {
+        removed = false;
+      }
+    }
+    final hidden = hiddenPeers.toList();
+    if (removed) {
+      hidden.remove(id);
+    } else if (!hidden.contains(id)) {
+      hidden.add(id);
+    }
+    await _setHiddenPeers(hidden);
     await syncCloud();
     return null;
+  }
+
+  static bool _inAddressBook(String id) {
+    try {
+      return gFFI.abModel.currentAbPeers.any((p) => p.id == id);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static DateTime _probeAt = DateTime.fromMillisecondsSinceEpoch(0);
+  static int _probeState = 0;
+
+  /// ID 服务器能不能连上。
+  ///
+  /// 移动端没有在线状态推送（`main_check_connect_status` 在 Android/iOS 上
+  /// 是空实现），`status_num` 会一直停在 0。这里用一次 TCP 探活兜底。
+  static Future<int> probeIdServer() async {
+    final now = DateTime.now();
+    if (now.difference(_probeAt).inSeconds < 10) return _probeState;
+    _probeAt = now;
+    _probeState = 0;
+    try {
+      final raw =
+          (await bind.mainGetOption(key: 'custom-rendezvous-server')).trim();
+      if (raw.isEmpty) return _probeState = -1;
+      var host = raw;
+      var port = 21116;
+      final parts = raw.split(':');
+      if (parts.length == 2) {
+        final maybePort = int.tryParse(parts[1]);
+        if (maybePort != null && maybePort > 0) {
+          host = parts[0];
+          port = maybePort;
+        }
+      }
+      final socket =
+          await Socket.connect(host, port, timeout: const Duration(seconds: 3));
+      socket.destroy();
+      _probeState = 1;
+    } catch (_) {
+      _probeState = -1;
+    }
+    return _probeState;
   }
 
   /// 把打包进 App 的 `assets/server-config.secret` 当作默认服务器配置。
